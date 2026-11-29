@@ -1,9 +1,9 @@
 // @id later
 // @name 稍后再听
 // @type feature
-// @version 1.0.0
+// @version 1.0.1
 // @api 3
-// @minHost 0.6.9
+// @minHost 0.7.0
 // @permissions storage, player.control
 // @author NEKOPLAY
 // @desc 把歌收进「稍后再听」，攒着一起播
