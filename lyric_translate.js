@@ -2,9 +2,9 @@
 // @name 歌词翻译
 // @type feature
 // @feature lyric-translate
-// @version 1.0.0
+// @version 1.0.1
 // @minHost 0.6.9
-// @permissions network, storage, lan
+// @permissions network, storage, lan, lyric
 // @author NEKOPLAY
 // @desc 外语歌词自动翻译，可接入大模型
 // @details 没有译文的外语歌自动逐句翻译，译文显示在原句下方；先出原文，译文好了再补上

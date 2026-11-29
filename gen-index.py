@@ -5,7 +5,7 @@
   // @details 一段介绍（可写多行，每行一段）
   // @screenshots screenshots/xxx-1.jpg, screenshots/xxx-2.jpg（相对本仓库根目录）
 """
-import json, os, re
+import hashlib, json, os, re
 here = os.path.dirname(os.path.abspath(__file__))
 items = []
 for f in sorted(os.listdir(here)):
@@ -24,6 +24,8 @@ for f in sorted(os.listdir(here)):
         continue
     meta.setdefault('type', 'source')
     it = {k: meta[k] for k in ('id', 'name', 'type', 'version', 'author', 'desc', 'minHost', 'permissions') if k in meta} | {'url': f}
+    # 脚本 SHA-256：客户端下载后核对，对不上拒绝安装（防镜像篡改 / 未同步）
+    it['sha256'] = hashlib.sha256(open(os.path.join(here, f), 'rb').read()).hexdigest()
     if meta.get('api', '').isdigit():
         it['api'] = int(meta['api'])
     if details:
