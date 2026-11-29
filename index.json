@@ -140,15 +140,15 @@
       "id": "osu_motion",
       "name": "osu!stable 动效引擎",
       "type": "motion",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "author": "NEKOPLAY",
       "desc": "选歌架式瀑布入场与侧栏留尾滑出",
       "minHost": "0.6.8",
       "permissions": "motion.profile, storage",
       "url": "osu_motion.js",
-      "sha256": "ed754ffa88c7877bb50d6317aa8807e2ed445b46fd993ad60dc9ce32db06cf82",
+      "sha256": "c25a1369b75f92da1e5b5821317b63195167dedc2e623f8b4ee92a5a6e1bdebb",
       "api": 2,
-      "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n预设、留尾倍率与瀑布强度可在插件里热调",
+      "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调",
       "screenshots": [
         "screenshots/osu_motion-1.jpg"
       ]
