@@ -1,7 +1,7 @@
 // @id qqmusic
 // @name QQ 音乐
 // @type source
-// @version 1.9.1
+// @version 1.9.2
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -1068,7 +1068,8 @@ nk.register({
   async logout() { nk.store.set('cred', null); },
 
   /** 登录方式：网页登录（内嵌 QQ 互联页，手机和电脑同一套）、QQ 扫码、微信扫码 */
-  loginModes() { return [{ id: 'web', name: 'QQ 登录', web: true }, { id: 'qq', name: 'QQ 扫码' }, { id: 'wx', name: '微信扫码' }]; },
+  // 扫码是主要方式；网页登录（账号密码 / 快捷登录）作为备选放最后
+  loginModes() { return [{ id: 'qq', name: 'QQ 扫码' }, { id: 'wx', name: '微信扫码' }, { id: 'web', name: '网页登录（备选）', web: true }]; },
 
   /** 扫码登录第一步：返回二维码图片（base64）和查询用的 key */
   async loginQr(mode) {
