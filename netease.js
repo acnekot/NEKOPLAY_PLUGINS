@@ -1,7 +1,7 @@
 // @id netease
 // @name 网易云音乐
 // @type source
-// @version 1.2.0
+// @version 1.3.0
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -206,6 +206,21 @@ nk.register({
   async historySongs(date) { return (((await api('/weapi/discovery/recommend/songs/history/detail', { date })).data || {}).songs || []).map(song); },
   async simiSongs(id) { return details(((await api('/weapi/v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 })).songs || []).map(s => String(s.id))); },
   async simiArtists(id) { return ((await api('/weapi/discovery/simiArtist', { artistid: id })).artists || []).map(o => artistOf(o)); },
+  /** 音乐百科：歌曲「相关信息」页里的 SONG_PLAY_ABOUT_SONG_BASIC 区块（曲风、推荐标签、语种、BPM、获奖、影视节目…），不登录也能拿 */
+  async songWiki(id) {
+    const j = await api('/weapi/song/play/about/block/page', { songId: String(id) });
+    const blk = ((j.data || {}).blocks || []).find(b => b && b.code === 'SONG_PLAY_ABOUT_SONG_BASIC');
+    if (!blk) return { items: [] };
+    const txt = (a) => (a || []).map(x => x && (x.text || x.title)).filter(Boolean);
+    // 乐谱 / 乐评只有数量和入口，脱离网易云 App 没有意义，不列
+    const items = (blk.creatives || []).filter(cr => cr && !['sheet', 'songComment'].includes(cr.creativeType)).map(cr => {
+      const ui = cr.uiElement || {};
+      const res = (cr.resources || []).map(r => (((r || {}).uiElement || {}).mainTitle || {}).title);
+      const values = [...new Set([...txt(ui.textLinks), ...txt(ui.labels), ...txt(ui.descriptions), ...txt(ui.buttons), ...res].map(v => String(v || '').trim()).filter(Boolean))];
+      return { title: (ui.mainTitle || {}).title || '', values };
+    }).filter(x => x.title && x.values.length);
+    return { items };
+  },
   async simiPlaylists(id) { return ((await api('/weapi/discovery/simiPlaylist', { songid: id, limit: 50, offset: 0 })).playlists || []).map(plOf); },
 
   // ---------- 评论 ----------

@@ -1,7 +1,7 @@
 // @id soundcloud
 // @name SoundCloud
 // @type source
-// @version 1.1.3
+// @version 1.2.0
 // @minHost 0.6.8
 // @permissions network, storage
 // @author NEKOPLAY
@@ -751,6 +751,31 @@ nk.register({
     const qMap = { ALL: 'electronic indie album', ZH: 'chinese album', EA: 'pop hip hop album', JP: 'japanese album', KR: 'kpop album' };
     const j = await scGet('/search/albums', { q: qMap[a] || 'album', limit: 20, offset: off });
     return ((j && j.collection) || []).map(mapAlbum).filter(Boolean);
+  },
+
+  /** 曲目信息：流派、标签、发行信息（厂牌 / 发行日期 / 作曲 / ISRC）、播放数据与简介 */
+  async songWiki(id) {
+    const tid = String(id || '').trim();
+    if (!tid) return { items: [] };
+    const t = await scGet('/tracks/' + encodeURIComponent(tid));
+    if (!t || !t.id) return { items: [] };
+    const pm = t.publisher_metadata || {};
+    // tag_list 用空格分隔，带空格的标签用双引号包住
+    const tags = (String(t.tag_list || '').match(/"[^"]+"|\S+/g) || []).map(s => s.replace(/"/g, '').trim()).filter(Boolean);
+    const day = (s) => s ? String(s).slice(0, 10) : '';
+    const n = (x) => { x = Number(x) || 0; return x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? (x / 1e3).toFixed(1) + 'K' : String(x); };
+    const items = [
+      { title: '流派', values: [t.genre].filter(Boolean) },
+      { title: '标签', values: tags.slice(0, 20) },
+      { title: '发行日期', values: [day(t.release_date) || day(t.display_date) || day(t.created_at)].filter(Boolean) },
+      { title: '厂牌', values: [t.label_name || pm.publisher].filter(Boolean) },
+      { title: '专辑', values: [pm.album_title].filter(Boolean) },
+      { title: '词曲', values: [pm.writer_composer].filter(Boolean) },
+      { title: 'ISRC', values: [pm.isrc].filter(Boolean) },
+      { title: '数据', values: [`播放 ${n(t.playback_count)}`, `喜欢 ${n(t.likes_count)}`, `转发 ${n(t.reposts_count)}`, `评论 ${n(t.comment_count)}`] },
+      { title: '简介', text: String(t.description || '').trim().slice(0, 1500) },
+    ].filter(x => x.text || (x.values && x.values.length));
+    return { items, url: t.permalink_url || undefined };
   },
 
   async simiSongs(id) {

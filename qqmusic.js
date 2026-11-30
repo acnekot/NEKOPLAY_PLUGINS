@@ -1,7 +1,7 @@
 // @id qqmusic
 // @name QQ 音乐
 // @type source
-// @version 1.9.2
+// @version 1.10.0
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -758,6 +758,18 @@ nk.register({
     const r = await nk.http({ url: `https://c.y.qq.com/v8/fcg-bin/fcg_v8_simsinger.fcg?singer_mid=${encodeURIComponent(mid)}&start=0&num=20&utf8=1&format=json`, headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/' } });
     const items = (((r.json() || {}).singers || {}).items) || [];
     return uniq(items.map(a => ({ id: 'ar' + a.mid, name: a.name || '', cover: singerPic(a.mid) || https(a.pic || '') })));
+  },
+  /** 歌曲百科：歌曲详情页的语种、流派、发行时间、唱片公司、简介，外加 BPM 和 QQ 音乐百科网页 */
+  async songWiki(mid) {
+    const d = await call('music.pf_song_detail_svr', 'get_song_detail_yqq', { song_mid: mid });
+    const items = Object.values(d.info || {}).filter(o => o && o.title).sort((a, b) => (a.pos || 0) - (b.pos || 0)).map(o => {
+      const vals = (o.content || []).map(x => String((x && x.value) || '').trim()).filter(Boolean);
+      return o.type === 'SPECIAL_DISPLAY' ? { title: o.title, text: vals.join('\n') } : { title: o.title, values: vals };
+    }).filter(x => x.text || (x.values && x.values.length));
+    const bpm = (d.track_info || {}).bpm;
+    if (bpm) items.splice(Math.min(2, items.length), 0, { title: 'BPM', values: [String(bpm)] });
+    const url = (d.extras || {}).wikiurl;
+    return { items, url: url ? https(url) : undefined };
   },
   async simiPlaylists(mid) {
     if (!ids[mid]) await details([mid]);

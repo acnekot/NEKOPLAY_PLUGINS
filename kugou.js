@@ -1,7 +1,7 @@
 // @id kugou
 // @name 酷狗音乐（概念版）
 // @type source
-// @version 2.5.0
+// @version 2.6.0
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -1004,6 +1004,30 @@ nk.register({
     const d = j.mvdata || {};
     const pick = d.rq || d.sq || d.hd || d.le || {};
     return pick.downurl || (pick.backupdownurl && pick.backupdownurl[0]) || null;
+  },
+
+  /** 歌曲信息：语种、标签、BPM、发行时间、专辑、作词作曲、简介（openapi /kmr/v2/audio 的 base / tags / extra / intro 字段） */
+  async songWiki(id) {
+    const [, audioId] = String(id || '').split(':');
+    if (!audioId || audioId === '0') return { items: [] };
+    const j = await req('/kmr/v2/audio', {}, {
+      router: 'openapi.kugou.com', headers: { 'kg-tid': '238' },
+      body: { data: [{ entity_id: Number(audioId) }], fields: 'base,album_info,tags,extra,intro' },
+    });
+    const d = (j.data || [])[0] || {};
+    const b = d.base || {}, al = d.album_info || {}, ex = d.extra || {};
+    const one = (v) => [String(v || '').trim()].filter(Boolean);
+    const items = [
+      { title: '语种', values: one(b.language) },
+      { title: '标签', values: [...new Set((d.tags || []).filter(t => t && t.name && t.is_publish !== 0 && !/^老年版/.test(t.name) && t.name !== b.language).map(t => t.name))].slice(0, 12) },
+      { title: 'BPM', values: one(ex.bpm) },
+      { title: '发行时间', values: one(al.publish_date) },
+      { title: '专辑', values: one(al.album_name) },
+      { title: '作词', values: one(ex.lyrics) },
+      { title: '作曲', values: one(ex.composer) },
+      { title: '简介', text: String(d.intro || '').trim() },
+    ].filter(x => x.text || (x.values && x.values.length));
+    return { items };
   },
 
   async simiSongs(id) {

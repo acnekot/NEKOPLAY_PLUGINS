@@ -1,7 +1,7 @@
 // @id bilibili
 // @name 哔哩哔哩
 // @type source
-// @version 1.5.0
+// @version 1.6.0
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -584,6 +584,32 @@ nk.register({
   async newSongs(area) {
     const map = { 0: 'rank:3', 7: 'rank:28', 96: 'rank:31', 8: 'rank:30', 16: 'rank:59' };
     return await this.playlist(map[Number(area) || 0] || 'rank:3');
+  },
+
+  /** 稿件信息：分区、标签、发布时间、播放数据、UP 主、简介，外加稿件网页 */
+  async songWiki(id) {
+    const bvid = splitId(id).bvid;
+    if (!bvid) return { items: [] };
+    const key = /^av\d+$/i.test(bvid) ? { aid: bvid.slice(2) } : /^\d+$/.test(bvid) ? { aid: bvid } : { bvid };
+    const [v, t] = await Promise.all([
+      biliGet('https://api.bilibili.com/x/web-interface/view', key, false),
+      biliGet('https://api.bilibili.com/x/tag/archive/tags', key, false).catch(() => null),
+    ]);
+    if (!v || v.code !== 0 || !v.data) throw new Error((v && v.message) || '获取稿件信息失败');
+    const d = v.data, st = d.stat || {};
+    const n = (x) => { x = Number(x) || 0; return x >= 1e8 ? (x / 1e8).toFixed(1) + '亿' : x >= 1e4 ? (x / 1e4).toFixed(1) + '万' : String(x); };
+    const pad = (x) => String(x).padStart(2, '0');
+    const dt = d.pubdate ? new Date(d.pubdate * 1000) : null;
+    const tags = ((t && t.code === 0 && t.data) || []).map(x => cleanText(x.tag_name)).filter(Boolean);
+    const items = [
+      { title: '分区', values: [d.tname_v2 || d.tname].filter(Boolean) },
+      { title: '标签', values: tags.slice(0, 20) },
+      { title: '发布时间', values: dt ? [`${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`] : [] },
+      { title: 'UP 主', values: [d.owner && d.owner.name].filter(Boolean) },
+      { title: '数据', values: [`播放 ${n(st.view)}`, `弹幕 ${n(st.danmaku)}`, `点赞 ${n(st.like)}`, `投币 ${n(st.coin)}`, `收藏 ${n(st.favorite)}`] },
+      { title: '简介', text: cleanText(d.desc || '').trim() === '-' ? '' : cleanText(d.desc || '').trim().slice(0, 1500) },
+    ].filter(x => x.text || (x.values && x.values.length));
+    return { items, url: 'https://www.bilibili.com/video/' + (d.bvid || bvid) };
   },
 
   async simiSongs(id) {
