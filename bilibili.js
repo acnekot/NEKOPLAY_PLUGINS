@@ -1,7 +1,7 @@
 // @id bilibili
 // @name 哔哩哔哩
 // @type source
-// @version 1.6.0
+// @version 1.6.1
 // @minHost 0.6.7
 // @permissions network, storage
 // @author NEKOPLAY
@@ -705,6 +705,9 @@ nk.register({
       if (!j || j.code !== 0) throw new Error((j && j.message) || '请先登录 B 站账号');
       return ((j.data && j.data.list) || []).map(mapArchiveVideo);
     }
+    if (s.startsWith('season:') || s.startsWith('series:')) {
+      return (await this.album(s)).tracks;
+    }
     if (s.startsWith('fav:')) {
       const mediaId = s.slice(4);
       const out = [];
@@ -942,24 +945,29 @@ nk.register({
         });
       });
     }
-    const collected = await biliGet('https://api.bilibili.com/x/v3/fav/folder/collected/list', {
-      up_mid: uid,
-      pn: 1,
-      ps: 20,
-      platform: 'web',
-    }, false).catch(() => null);
-    if (collected && collected.code === 0 && collected.data && collected.data.list) {
+    // 收藏的列表里混着别人的收藏夹（type 11）和订阅的合集（type 21）。合集的 id 是 season_id，
+    // 不能当收藏夹 media_id 去查，否则打开是空的。
+    for (let pn = 1; pn <= 10; pn++) {
+      const collected = await biliGet('https://api.bilibili.com/x/v3/fav/folder/collected/list', {
+        up_mid: uid,
+        pn,
+        ps: 50,
+        platform: 'web',
+      }, false).catch(() => null);
+      if (!collected || collected.code !== 0 || !collected.data || !collected.data.list) break;
       collected.data.list.forEach(f => {
-        if (f && f.id) {
-          out.push({
-            id: 'fav:' + f.id,
-            name: cleanText(f.title),
-            count: f.media_count || 0,
-            cover: pic(f.cover),
-            mine: false,
-          });
-        }
+        if (!f || !f.id) return;
+        const upMid = (f.upper && f.upper.mid) || f.mid;
+        const isSeason = f.type === 21 && upMid;
+        out.push({
+          id: isSeason ? `season:${upMid}:${f.id}` : 'fav:' + f.id,
+          name: cleanText(f.title),
+          count: f.media_count || 0,
+          cover: pic(f.cover),
+          mine: false,
+        });
       });
+      if (!collected.data.has_more) break;
     }
     return out;
   },
