@@ -1,8 +1,8 @@
 // @id qqmusic
 // @name QQ 音乐
 // @type source
-// @version 1.10.0
-// @minHost 0.6.7
+// @version 1.10.1
+// @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc QQ 音乐音源：搜索、QRC 逐字歌词、日推与私人 FM
@@ -11,7 +11,7 @@
 // @details 评论 / 楼中楼 / 点赞 / 发表，相似推荐
 // @details 个人主页、听歌排行与播放上报
 // @screenshots screenshots/qqmusic-1.jpg
-// @api 2
+// @api 4
 // @search track,album,artist,playlist
 //
 // 接口说明见 docs/plugin-api.md。协议笔记见 docs/qq-protocol.md（只记事实，不含第三方代码）。

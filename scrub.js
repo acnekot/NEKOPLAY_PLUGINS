@@ -2,8 +2,8 @@
 // @name 长按变速快进
 // @type feature
 // @feature scrub
-// @version 1.0.0
-// @minHost 0.6.8
+// @version 1.1.0
+// @minHost 0.7.1
 // @permissions player.control, storage
 // @author NEKOPLAY
 // @desc 长按上一首 / 下一首，变速快进快退
@@ -11,7 +11,7 @@
 // @details 三套预设：磁带变速变调 / 原调倍速 / 极速巡航，长按触发时长可调
 // @details 关闭或删除插件即恢复纯点击切歌
 // @screenshots screenshots/scrub-1.jpg
-// @api 2
+// @api 4
 
 const DEFAULTS = {
   preset: 'tape',
@@ -69,9 +69,13 @@ function loadCfg() {
 }
 
 nk.registerFeature({
+  settings: [
+    { section: 'play', key: 'pitchLinked', type: 'switch', title: '长按快进同步变调', desc: '模拟磁带变速变调效果，关闭则保持原调倍速', default: true, action: 'setPitch' },
+    { section: 'play', key: 'open_scrub', type: 'action', title: '长按变速快进高级参数', desc: '切换磁带 / 原调 / 极速三套预设与触发时长', action: 'openPage' },
+  ],
   manifest() {
     return {
-      api: 2,
+      api: 4,
       type: 'feature',
       feature: 'scrub',
     };
@@ -84,7 +88,7 @@ nk.registerFeature({
     const p = PRESETS[c.preset] || PRESETS.tape;
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'HOLD SCRUB · PLUGIN API V2' },
+        { type: 'tag', text: 'HOLD SCRUB · PLUGIN API V4' },
         { type: 'text', text: '长按变速快进 / 快退', size: 22, weight: 800 },
         { type: 'text', text: '启用本插件后，短按「上一首 / 下一首」正常切歌，长按进入实时变速快进 / 快退；关闭或卸载插件后主软件完全恢复普通点击切歌。', size: 12, tone: 'sub' },
         {
@@ -134,10 +138,17 @@ nk.registerFeature({
       nk.store.set('cfg', c);
       return { toast: '长按触发时长已设为 ' + payload.ms + 'ms' };
     }
+    if (act === 'openPage') return { open: 'plugin:scrub', refresh: false };
     if (act === 'togglePitch') {
       c.pitchLinked = !c.pitchLinked;
       nk.store.set('cfg', c);
+      nk.store.set('pitchLinked', c.pitchLinked);
       return { toast: c.pitchLinked ? '已开启磁带变调联动' : '已切换为原调倍速' };
+    }
+    if (act === 'setPitch' && payload) {
+      c.pitchLinked = !!payload.value;
+      nk.store.set('cfg', c);
+      return { toast: c.pitchLinked ? '已开启磁带变调联动' : '已切换为原调倍速', refresh: false };
     }
     if (act === 'reset') {
       nk.store.set('cfg', DEFAULTS);

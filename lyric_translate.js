@@ -2,8 +2,8 @@
 // @name 歌词翻译
 // @type feature
 // @feature lyric-translate
-// @version 1.0.1
-// @minHost 0.6.9
+// @version 1.1.0
+// @minHost 0.7.1
 // @permissions network, storage, lan, lyric
 // @author NEKOPLAY
 // @desc 外语歌词自动翻译，可接入大模型
@@ -13,7 +13,7 @@
 // @details 自动跳过和目标语言相同的歌与作词作曲信息行；同一首歌只翻一次，译文缓存在本地
 // @details API Key 只保存在本机，只发给你选的翻译服务
 // @screenshots screenshots/lyric_translate-1.jpg, screenshots/lyric_translate-2.jpg
-// @api 2
+// @api 4
 
 /* ---------------- 配置 ---------------- */
 
@@ -356,7 +356,10 @@ function engineNodes(c) {
 /* ---------------- 注册 ---------------- */
 
 nk.registerFeature({
-  manifest() { return { api: 2, type: 'feature', feature: 'lyric-translate' }; },
+  settings: [
+    { section: 'lyric', key: 'open_translate', type: 'action', title: '歌词翻译设置', desc: '配置翻译引擎（大模型 / 机器翻译）、目标语言与缓存', action: 'openConfig' },
+  ],
+  manifest() { return { api: 4, type: 'feature', feature: 'lyric-translate' }; },
   config() { const c = cfg(); return { engine: c.engine, target: targetOf(c), mode: c.mode }; },
 
   /** 宿主歌词后处理管道：返回带 tr（译文 LRC）的歌词 */
@@ -435,6 +438,7 @@ nk.registerFeature({
         if (p.custom) c[grp].preset = 'custom';
         return changed(field === 'apiKey' ? (v ? 'API Key 已保存在本机' : '已清空 API Key') : '已保存');
       }
+      case 'openConfig': return { open: 'plugin:lyric_translate', refresh: false };
       case 'clear': cacheClear(); return { toast: '已清除译文缓存', reloadLyrics: true };
       case 'test': {
         const tgt = targetOf(c);

@@ -1,7 +1,7 @@
 // @id meters
 // @name 音频仪表
 // @type meter
-// @version 1.0.0
+// @version 1.1.0
 // @minHost 0.7.1
 // @author NEKOPLAY
 // @desc 实时频谱、波形、相位、示波器、响度（LUFS）与瀑布频谱；桌面吸附屏幕边缘置顶，手机在播放页显示仪表带
@@ -10,7 +10,7 @@
 // @details 频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度
 // @details 响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分
 // @details 只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU
-// @api 3
+// @api 4
 //
 // 仪表积木（type）与可用参数：
 //   spectrum     options: range [低, 高] dB、slope 倾斜 dB/oct、release 回落 dB/s、hold 峰值保持、style 'fill' | 'line'

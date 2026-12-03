@@ -1,8 +1,8 @@
 // @id netease
 // @name 网易云音乐
 // @type source
-// @version 1.3.0
-// @minHost 0.6.7
+// @version 1.3.1
+// @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc 网易云音源：搜索、逐字歌词、日推与私人 FM
@@ -11,7 +11,7 @@
 // @details 评论与楼中楼、MV、电台、云盘
 // @details 扫码登录后同步歌单、喜欢与个人主页
 // @screenshots screenshots/netease-1.jpg
-// @api 2
+// @api 4
 // @search track,album,artist,playlist,user,lyric
 //
 // 用网页端加密接口（weapi）。为了兼容老数据，网易云的 id 在本体里不加插件前缀。

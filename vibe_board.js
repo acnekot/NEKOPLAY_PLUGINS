@@ -1,16 +1,16 @@
 // @id vibe_board
-// @name 听歌氛围看板 (v2 Demo)
+// @name 听歌氛围看板
 // @type page
-// @version 1.0.0
-// @minHost 0.6.8
+// @version 1.1.0
+// @minHost 0.7.1
 // @permissions library.read, player.control, storage
 // @author NEKOPLAY
 // @desc 声明式页面插件示例：听歌氛围看板
 // @details 实时显示当前播放的封面与曲库概况
 // @details 记录听歌心情打卡，可联动打开 3D 封面墙
-// @details 整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v2 示例）
+// @details 整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v4）
 // @screenshots screenshots/vibe_board-1.jpg
-// @api 2
+// @api 4
 
 const MOODS = [
   { key: 'focus', label: '专注编码' },
@@ -24,8 +24,12 @@ function getState() {
 }
 
 nk.registerPage({
+  entries: [{ id: 'vibe_board', title: '听歌氛围看板', icon: 'chart', where: ['nav'] }],
+  settings: [
+    { section: 'data', key: 'open_vibe', type: 'action', title: '听歌氛围看板', desc: '查看实时听歌氛围与心情打卡记录', action: 'openSelf' },
+  ],
   manifest() {
-    return { api: 2, type: 'page', title: '听歌氛围看板' };
+    return { api: 4, type: 'page', title: '听歌氛围看板' };
   },
   render(ctx) {
     const st = getState();
@@ -33,7 +37,7 @@ nk.registerPage({
     const curMood = (MOODS.find(m => m.key === st.mood) || MOODS[0]).label;
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'PLUGIN API V2 · DEMO PAGE' },
+        { type: 'tag', text: 'PLUGIN API V4 · PAGE' },
         { type: 'text', text: '听歌氛围看板', size: 22, weight: 800 },
         { type: 'text', text: '这个页面完全由 vibe_board.js 在 QuickJS 中实时生成，由 NEKOPLAY 原生 Compose 渲染；修改插件脚本后无需更新软件本体即可热更新界面。', size: 12, tone: 'sub' },
         {
@@ -88,6 +92,7 @@ nk.registerPage({
     };
   },
   onAction(act, payload) {
+    if (act === 'openSelf') return { open: 'plugin:vibe_board', refresh: false };
     if (act === 'openCoverFlow') return { open: 'coverflow', refresh: false };
     if (act === 'refresh') return { toast: '看板已刷新' };
     if (act === 'clear') {

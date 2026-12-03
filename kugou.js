@@ -1,8 +1,8 @@
 // @id kugou
 // @name 酷狗音乐（概念版）
 // @type source
-// @version 2.6.0
-// @minHost 0.6.7
+// @version 2.6.1
+// @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc 酷狗概念版音源：搜索、VIP 取流、日推与私人 FM
@@ -11,7 +11,7 @@
 // @details 评论区与楼中楼、相似歌曲、歌手专辑与 MV、云盘
 // @details 歌单管理、喜欢与关注，个人主页与听歌排行，曲库一键签到
 // @screenshots screenshots/kugou-1.jpg
-// @api 2
+// @api 4
 // @search track,album,artist,playlist
 //
 // 签名算法、概念版（lite）参数与接口路径参考开源项目 MakcRe/KuGouMusicApi，按 NEKOPLAY Plugin API v2 重写：

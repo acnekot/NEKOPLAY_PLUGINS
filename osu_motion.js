@@ -1,8 +1,8 @@
 // @id osu_motion
 // @name osu!stable 动效引擎
 // @type motion
-// @version 2.4.0
-// @minHost 0.6.8
+// @version 2.5.0
+// @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 选歌架式瀑布入场与侧栏留尾滑出
@@ -10,7 +10,7 @@
 // @details 设置侧栏留尾滑出
 // @details 支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调
 // @screenshots screenshots/osu_motion-1.jpg
-// @api 2
+// @api 4
 
 const PRESETS = {
   stable_classic: {
@@ -121,7 +121,7 @@ function buildProfile() {
 
 nk.registerMotion({
   manifest() {
-    return { api: 2, type: 'motion', name: 'osu!stable 动效引擎' };
+    return { api: 4, type: 'motion', name: 'osu!stable 动效引擎' };
   },
   profile() {
     return buildProfile();
@@ -134,7 +134,7 @@ nk.registerMotion({
     const prof = buildProfile();
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'OSU!STABLE MOTION · PLUGIN API V2' },
+        { type: 'tag', text: 'OSU!STABLE MOTION · PLUGIN API V4' },
         { type: 'text', text: 'osu!stable 动效引擎', size: 22, weight: 800 },
         { type: 'text', text: '还原经典 osu!stable 的选歌架悬停弹出、默认保留显示区域、设置栏留尾滑出与 500ms 背景切歌淡入。', size: 12, tone: 'sub' },
         {

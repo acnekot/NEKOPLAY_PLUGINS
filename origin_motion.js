@@ -1,15 +1,15 @@
 // @id origin_motion
 // @name 源点空间动效
 // @type motion
-// @version 1.0.0
-// @minHost 0.6.8
+// @version 1.1.0
+// @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 从哪点开就从哪展开，返回时原路缩回
 // @details 页面从被点击的位置展开，返回时缩回原入口
 // @details 列表点击带邻近波纹联动，多级页面继承动量方向
 // @screenshots screenshots/origin_motion-1.jpg
-// @api 2
+// @api 4
 
 const PRESETS = {
   origin_fluid: {
@@ -99,7 +99,7 @@ function buildProfile() {
 
 nk.registerMotion({
   manifest() {
-    return { api: 2, type: 'motion', name: '源点空间动效' };
+    return { api: 4, type: 'motion', name: '源点空间动效' };
   },
   profile() {
     return buildProfile();
@@ -112,7 +112,7 @@ nk.registerMotion({
     const isEn = String(lang).startsWith('en');
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'ORIGIN MOTION · PLUGIN API V2' },
+        { type: 'tag', text: 'ORIGIN MOTION · PLUGIN API V4' },
         { type: 'text', text: isEn ? 'Origin Spatial Motion' : '源点空间动效', size: 22, weight: 800 },
         {
           type: 'text',

@@ -2,16 +2,16 @@
 // @name 3D 封面墙
 // @type feature
 // @feature coverflow
-// @version 2.0.0
-// @minHost 0.6.8
-// @permissions library.read, player.control, sensor.tilt, ui.sidebar
+// @version 2.1.0
+// @minHost 0.7.1
+// @permissions library.read, player.control, sensor.tilt, ui.sidebar, storage
 // @author NEKOPLAY
 // @desc 经典 3D 透视封面墙，像翻唱片一样挑专辑
 // @details 透明 CD 塑料壳与亚克力厚边，3D 旋身翻盖放大
 // @details 桌面端一键收起侧栏全屏浏览；手机竖屏直接进专辑，横屏自动展开封面墙
 // @details 支持重力感应视差（手机），参数与预设可在插件里热调
 // @screenshots screenshots/coverflow-1.jpg, screenshots/coverflow-2.jpg
-// @api 2
+// @api 4
 
 const DEFAULTS = {
   preset: 'classic',
@@ -36,9 +36,13 @@ function loadCfg() {
 }
 
 nk.registerFeature({
+  settings: [
+    { section: 'layout', key: 'open_coverflow', type: 'action', title: '打开 3D 封面墙', desc: '全屏浏览专辑封面墙，或在插件页热调参数', action: 'openCoverFlow' },
+    { section: 'layout', key: 'portraitExpand', type: 'switch', title: '竖屏点击翻开 CD 盒', desc: '关闭时手机竖屏点中心封面直接进专辑详情页', default: false, action: 'setPortrait' },
+  ],
   manifest() {
     return {
-      api: 2,
+      api: 4,
       type: 'feature',
       feature: 'coverflow',
       autoLandscape: true,
@@ -53,7 +57,7 @@ nk.registerFeature({
     const p = PRESETS[c.preset] || PRESETS.classic;
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'COVER FLOW · PLUGIN API V2' },
+        { type: 'tag', text: 'COVER FLOW · PLUGIN API V4' },
         { type: 'text', text: '3D 封面墙参数与预设', size: 22, weight: 800 },
         { type: 'text', text: '所有外观与交互参数均由 coverflow.js 热更新驱动，修改后立刻生效，无需重新安装软件本体。', size: 12, tone: 'sub' },
         {
@@ -97,7 +101,13 @@ nk.registerFeature({
     if (act === 'togglePortrait') {
       c.portraitExpand = !c.portraitExpand;
       nk.store.set('cfg', c);
+      nk.store.set('portraitExpand', c.portraitExpand);
       return { toast: c.portraitExpand ? '竖屏已改为点击翻开 CD 盒' : '竖屏已改为点击直进详情页' };
+    }
+    if (act === 'setPortrait' && payload) {
+      c.portraitExpand = !!payload.value;
+      nk.store.set('cfg', c);
+      return { toast: c.portraitExpand ? '竖屏已改为点击翻开 CD 盒' : '竖屏已改为点击直进详情页', refresh: false };
     }
     if (act === 'reset') {
       nk.store.set('cfg', DEFAULTS);

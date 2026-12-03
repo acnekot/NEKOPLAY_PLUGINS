@@ -1,8 +1,8 @@
 // @id soundcloud
 // @name SoundCloud
 // @type source
-// @version 1.2.0
-// @minHost 0.6.8
+// @version 1.2.1
+// @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc SoundCloud 音源：搜索、趋势榜单与个人喜欢同步
@@ -11,7 +11,7 @@
 // @details 每日推荐、私人 FM、新歌、相似曲目，歌手主页与曲目评论
 // @details 内嵌网页登录或粘贴 Cookie，同步个人喜欢与歌单
 // @screenshots screenshots/soundcloud-1.jpg
-// @api 2
+// @api 4
 // @search track,album,playlist,artist,user
 
 const API = 'https://api-v2.soundcloud.com';

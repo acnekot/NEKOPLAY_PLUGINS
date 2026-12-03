@@ -1,8 +1,8 @@
 // @id geom_motion
 // @name 点线面几何动效
 // @type motion
-// @version 1.0.2
-// @minHost 0.6.8
+// @version 1.1.0
+// @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 点 → 线 → 面的几何展开动效
@@ -10,7 +10,7 @@
 // @details 切歌、收起时沿原路反向缩回成一个点
 // @details 内置实机演示台，三套预设可热切换
 // @screenshots screenshots/geom_motion-1.jpg
-// @api 2
+// @api 4
 
 const PRESETS = {
   geom_prts: {
@@ -107,7 +107,7 @@ function buildProfile() {
 
 nk.registerMotion({
   manifest() {
-    return { api: 2, type: 'motion', name: '点线面几何动效' };
+    return { api: 4, type: 'motion', name: '点线面几何动效' };
   },
   profile() {
     return buildProfile();

@@ -1,16 +1,16 @@
 // @id later
 // @name 稍后再听
 // @type feature
-// @version 1.0.1
-// @api 3
-// @minHost 0.7.0
+// @version 1.1.0
+// @api 4
+// @minHost 0.7.1
 // @permissions storage, player.control
 // @author NEKOPLAY
 // @desc 把歌收进「稍后再听」，攒着一起播
 // @details 任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单
 // @details 侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放
 // @details 可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首
-// @details 只用插件接口 v3 实现（入口、菜单动作、曲目列表、切歌监听），不需要更新本体
+// @details 只用插件接口 v4 实现（入口、菜单动作、设置挂载、曲目列表、切歌监听），不需要更新本体
 
 // 旧版本体没有插件接口 v3（入口、菜单动作、播放控制），直接报错，导入时会提示更新
 if (!nk.host.has || !nk.host.has('actions.track')) throw new Error('需要更新 NEKOPLAY：这个插件用到插件接口 v3');
@@ -43,6 +43,9 @@ function header(l) {
 nk.registerFeature({
   entries: [{ id: 'later', title: '稍后再听', icon: 'clock', where: ['nav'] }],
   actions: [{ id: 'add', title: '稍后再听' }],
+  settings: [
+    { section: 'play', key: 'autoRemove', type: 'switch', title: '稍后再听 · 听完自动移出', desc: '清单里的歌放完一首自动从清单移除', default: false, action: 'autoRemove' },
+  ],
 
   render() {
     const l = load();
@@ -80,7 +83,12 @@ nk.registerFeature({
     if (a === 'edit') { editing = !editing; return {}; }
     if (a === 'remove') { save(l.filter(t => t.id !== p.id)); return {}; }
     if (a === 'clear') { save([]); editing = false; return { toast: '已清空' }; }
-    if (a === 'autoRemove') { nk.store.set('opt', Object.assign(opt(), { autoRemove: !!p.value })); return { refresh: false }; }
+    if (a === 'autoRemove') {
+      const v = !!p.value;
+      nk.store.set('opt', Object.assign(opt(), { autoRemove: v }));
+      nk.store.set('autoRemove', v);
+      return { refresh: false };
+    }
     return {};
   },
 
