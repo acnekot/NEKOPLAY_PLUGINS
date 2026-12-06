@@ -19,7 +19,8 @@ const HOST_FEATURES = [
   'nodes.switch', 'nodes.slider', 'nodes.select', 'nodes.input', 'nodes.image', 'nodes.item', 'nodes.progress', 'nodes.tracks',
   'lyric.transform', 'page.route', 'crypto.sha', 'crypto.hmac', 'ui.copy', 'net.hosts', 'perms.query', 'menu.track', 'meters.bar',
   'overlay.window', 'overlay.surface', 'overlay.layoutFn', 'settings.section', 'tray.menu', 'commands', 'layout.tokens', 'lyric.binding',
-  'view.box', 'view.style', 'view.fit', 'view.sweep', 'view.live', 'view.transition', 'settings.when', 'settings.color', 'settings.text',
+  'view.box', 'view.style', 'view.fit', 'view.sweep', 'view.live', 'view.transition', 'view.toolbarColor',
+  'settings.when', 'settings.color', 'settings.text',
 ];
 // v4 首版本体：只有声明式浮窗和静态节点树。用 nk.host.has() 探测的插件在这里要走得通，或者明确提示「需要更新」
 const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text))/.test(f));
@@ -86,6 +87,7 @@ function validateTree(where, rootNode) {
     if (type === 'toolbar') {
       (node.items || []).forEach((it, i) => {
         if (!it || typeof it.label !== 'string' || typeof it.action !== 'string') throw new Error(`${at}.items[${i}] needs label and action`);
+        checkFill(`${at}.items[${i}].color`, it.color);
       });
     }
   };
@@ -114,6 +116,7 @@ function checkSettings(file, settings, features) {
       if (values.some((v) => typeof v !== 'string' && typeof v !== 'number')) throw new Error(`${at}: option values must be strings or numbers`);
       if (st.default != null && !values.includes(st.default)) throw new Error(`${at}: default ${JSON.stringify(st.default)} is not one of the options`);
     }
+    if (type === 'slider' && !((st.min ?? 0) < (st.max ?? 100))) throw new Error(`${at}: min must be less than max`);
     if (type === 'slider' && st.default != null && (st.default < (st.min ?? 0) || st.default > (st.max ?? 100))) throw new Error(`${at}: default out of range`);
     if (type === 'color' && st.default != null && !/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(st.default)) throw new Error(`${at}: default must be #RRGGBB or #RRGGBBAA`);
     if (type === 'colors') {
@@ -211,6 +214,7 @@ function checkLayoutFn(file, ov, settings) {
         const t0 = performance.now();
         let tree;
         try { tree = ov.layout(JSON.parse(JSON.stringify(ctx))); } catch (e) { throw new Error(`${where} threw: ${e.message}`); }
+        if (tree && typeof tree.then === 'function') throw new Error(`${where}: layout(ctx) must return synchronously (no async)`);
         const ms = performance.now() - t0;
         // 本体按 JSON 传递节点树：函数、undefined 会被丢掉，先按同样方式序列化再检查
         const json = JSON.parse(JSON.stringify(tree ?? null));
