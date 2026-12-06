@@ -1,6 +1,6 @@
 # NEKOPLAY Plugins
 
-NEKOPLAY 官方插件订阅仓库（包含音源 `source`、功能扩展 `feature`、声明式页面 `page` 与动效引擎 `motion` 插件），本仓库采用 **MIT License** 开源（详见 [LICENSE](LICENSE)）。
+NEKOPLAY 官方插件订阅仓库（包含音源 `source`、功能扩展 `feature`、声明式页面 `page`、动效引擎 `motion` 与音频仪表 `meter` 插件），本仓库采用 **MIT License** 开源（详见 [LICENSE](LICENSE)）。
 
 ## 订阅地址
 
@@ -21,7 +21,7 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
 1. 每个插件为根目录下的单个 `.js` 文件，文件头需包含元信息注释：
    - `// @id <唯一标识>`
    - `// @name <显示名称>`
-   - `// @type source | feature | page | motion`（省略默认 `source`）
+   - `// @type source | feature | page | motion | meter`（省略默认 `source`）
    - `// @feature <槽位名>`（`feature` 类型必填）
    - `// @version <语义化版本号>`
    - `// @minHost <最低宿主版本>`（可选，如 `0.6.8`）
@@ -29,13 +29,22 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
    - `// @hosts <域名列表>`（可选，只访问这些域名时写上，安装确认框会显示，用户更放心）
    - `// @author <作者>`
    - `// @desc <简介>`
-   - `// @api 1 | 2 | 3`（新插件请用 3，接口说明见本体仓库 `docs/plugin-api.md`）
+   - `// @details <详情段落>`（可写多行，插件详情页逐段显示）
+   - `// @screenshots screenshots/xxx-1.jpg, screenshots/xxx-2.jpg`（可选，相对本仓库根目录，建议 1600×1000）
+   - `// @api 1 | 2 | 3 | 4`（新插件请用 4，接口说明见本体仓库 `docs/plugin-api.md`；浮窗、桌面歌词样式这类画面插件见 `docs/plugin-api-v4.md`）
    - `// @background true`（可选，常驻插件：App 启动时就运行，用于定时任务）
-2. 注册入口：音源插件使用 `nk.register({...})`，功能插件使用 `nk.registerFeature({...})`，页面插件使用 `nk.registerPage({...})`，动效插件使用 `nk.registerMotion({...})`。
+2. 注册入口：音源插件使用 `nk.register({...})`，功能插件使用 `nk.registerFeature({...})`，页面插件使用 `nk.registerPage({...})`，动效插件使用 `nk.registerMotion({...})`，仪表插件使用 `nk.registerMeters({...})`。新能力先用 `nk.host.has('能力名')` 探测，旧版本体上退回旧写法或提示更新。
+   - 画面插件可以参考 `now_playing_card.js`（独立浮窗的最小示例，不需要读取播放状态的权限）和 `qq_desktop_lyric.js`（桌面歌词样式）。
 3. 修改脚本或版本号后，务必执行以下命令刷新订阅索引（会写入每个脚本的 SHA-256，客户端下载后核对）：
 
 ```bash
 python3 gen-index.py
+```
+
+4. 提交前跑一遍冒烟测试（CI 也会跑）：在沙箱里加载每个插件，检查元信息、注册内容和 index.json；画面插件的 `layout(ctx)` 会按多种窗口大小、播放状态和设置组合真正调用，检查节点数、嵌套深度、颜色写法、字号范围和耗时，并模拟一遍 v4 首版本体，确认插件能退回旧写法或提示更新。
+
+```bash
+node smoke-test.mjs
 ```
 
 ## 许可与免责声明

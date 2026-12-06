@@ -11,7 +11,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "bilibili.js",
-      "sha256": "ba533effe177a6e01ead8f6c38cec79b8c2f98abe68a59600d7eb01a5c605d5e",
+      "sha256": "d7de9d66ebe37b13d35e11711d62f9c1636bbe7b83309d2ff434f3d8403ac687",
       "api": 4,
       "details": "搜索视频、UP 主和用户，分 P 与 UP 主合集按专辑展示\nDASH 音频流，支持 Hi-Res / FLAC 无损\n每日推荐、随机电台、相似推荐与新歌榜单\nCC 字幕自动转成歌词，视频评论区（热门 / 最新 / 楼中楼 / 点赞 / 回复）\n扫码登录后同步收藏夹和稍后再看，支持点赞、关注、收藏夹管理",
       "screenshots": [
@@ -28,7 +28,7 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, sensor.tilt, ui.sidebar, storage",
       "url": "coverflow.js",
-      "sha256": "0aaef4225ccf92b51f8472cd305377e20a6015b4843d8a3ae89f467a6fc08238",
+      "sha256": "15b04c391f9b212be1a3bb18d60fccd67bc913a9018e897dbdb1d825c2a463f5",
       "api": 4,
       "details": "透明 CD 塑料壳与亚克力厚边，3D 旋身翻盖放大\n桌面端一键收起侧栏全屏浏览；手机竖屏直接进专辑，横屏自动展开封面墙\n支持重力感应视差（手机），参数与预设可在插件里热调",
       "screenshots": [
@@ -46,7 +46,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "geom_motion.js",
-      "sha256": "705413942ce47c3f49e9956cf7c74fb91941d3932cc039c7adf20b1eacfc8e06",
+      "sha256": "68f4c474a947bd3d2929ae2cad8bdebeb98be393b280286abcd07133aa0091ea",
       "api": 4,
       "details": "封面与页面从左上原点先拉成一道光束线，再向下扫成面\n切歌、收起时沿原路反向缩回成一个点\n内置实机演示台，三套预设可热切换",
       "screenshots": [
@@ -63,7 +63,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "kugou.js",
-      "sha256": "653251339fd415214901b6d4f22046ab148907d65674e9c8e5a6dc440356a166",
+      "sha256": "aa527df1568ef43a9771ec9841179aa0bbfac9865ab4b1464485595fd85f8e2e",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，热搜与联想词\n歌单广场、排行榜、新碟新歌、每日推荐、私人 FM\n评论区与楼中楼、相似歌曲、歌手专辑与 MV、云盘\n歌单管理、喜欢与关注，个人主页与听歌排行，曲库一键签到",
       "screenshots": [
@@ -80,7 +80,7 @@
       "minHost": "0.7.1",
       "permissions": "storage, player.control",
       "url": "later.js",
-      "sha256": "1432e79e9c6ddb31fa9e7e2c48fa1fc25f2efffb0f984882da6a72d4f599d3ec",
+      "sha256": "681d61d13eb71693ff8b553ab1e6a14690d12a9f494d754388c05357400b3847",
       "api": 4,
       "details": "任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单\n侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放\n可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首\n只用插件接口 v4 实现（入口、菜单动作、设置挂载、曲目列表、切歌监听），不需要更新本体"
     },
@@ -94,7 +94,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage, lan, lyric",
       "url": "lyric_translate.js",
-      "sha256": "4cc95c607ec88c51db9615df816ff364118dbab33d386f4072bcc82484b1bca8",
+      "sha256": "ee4d47cc99ab0a4647c285774b51063cecc347378e6a48e6b63451148115566c",
       "api": 4,
       "details": "没有译文的外语歌自动逐句翻译，译文显示在原句下方；先出原文，译文好了再补上\n大模型意译：Claude，或任何 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、Gemini、OpenRouter、本地 Ollama 等）\n也可用免 Key 的机器翻译（MyMemory / 谷歌）\n自动跳过和目标语言相同的歌与作词作曲信息行；同一首歌只翻一次，译文缓存在本地\nAPI Key 只保存在本机，只发给你选的翻译服务",
       "screenshots": [
@@ -111,7 +111,7 @@
       "desc": "实时频谱、波形、相位、示波器、响度（LUFS）与瀑布频谱；桌面吸附屏幕边缘置顶，手机在播放页显示仪表带",
       "minHost": "0.7.1",
       "url": "meters.js",
-      "sha256": "507edf6cac7cf44282dc4d60cfcf3adf400c14ab7aaeb45be57651ceb6a98a26",
+      "sha256": "d46a73af70fd70033ae5e32aa0ab380e486d6b37f168a12530265aae60b9e645",
       "api": 4,
       "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU"
     },
@@ -125,11 +125,28 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "64b40daa0e5fdf9a21852f6de3d814e633a30a4d9b32016ac2c8bb3317038554",
+      "sha256": "180d0d39c855f1f21718c21eacccc28f65de3ed3f2fa93bf50c2ace80678aeb6",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
       "screenshots": [
         "screenshots/netease-1.jpg"
+      ]
+    },
+    {
+      "id": "now_playing_card",
+      "name": "正在播放小卡片",
+      "type": "feature",
+      "version": "1.0.0",
+      "author": "NEKOPLAY",
+      "desc": "置顶的小卡片显示正在播放的歌名、歌手和进度，按窗口大小自动换排版；也是 layout(ctx) 独立浮窗的最小示例",
+      "minHost": "0.7.1",
+      "permissions": "storage, overlay",
+      "url": "now_playing_card.js",
+      "sha256": "8d67fb12ec51121cdb512fe5cc76e61dcc826b8fe4ce06256aaa955baa150c52",
+      "api": 4,
+      "details": "用法：设置 → 桌面 →「开关正在播放小卡片」。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮\n窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义\n不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么\n用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改",
+      "screenshots": [
+        "screenshots/now_playing_card-1.jpg"
       ]
     },
     {
@@ -142,7 +159,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "origin_motion.js",
-      "sha256": "841dab74b81d76fc3f624eeb31320aed0ebb72e5dcbd6dcfc86ed79ef3bd87a8",
+      "sha256": "b4c337e46c7c50c7027b454e5cdda4c91664af9523f59e027d4770be471a5fe4",
       "api": 4,
       "details": "页面从被点击的位置展开，返回时缩回原入口\n列表点击带邻近波纹联动，多级页面继承动量方向",
       "screenshots": [
@@ -159,7 +176,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "osu_motion.js",
-      "sha256": "76a5aa9c26f8da401dcd433fce82d5da426c29f3b015c3beceb044d121212d9f",
+      "sha256": "2991014b825145c75b462b1162a4dd37f5e57b18e61b48036e2a60e10998d896",
       "api": 4,
       "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调",
       "screenshots": [
@@ -170,15 +187,19 @@
       "id": "qq_desktop_lyric",
       "name": "类 QQ 桌面歌词",
       "type": "feature",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "author": "NEKOPLAY",
-      "desc": "类 QQ 音乐风格的桌面悬浮歌词：奇偶双行交错、八向缩放、鼠标移开全透明",
+      "desc": "类 QQ 音乐风格的桌面歌词样式：奇偶双行交错、渐变扫色、换句淡入，和经典样式共用同一个桌面歌词窗口",
       "minHost": "0.7.1",
-      "permissions": "storage, overlay, tray, player.read, player.control",
+      "permissions": "storage, overlay, tray, hotkeys, player.read, player.control",
       "url": "qq_desktop_lyric.js",
-      "sha256": "5818f164e20641eca57f23d1f30aea782696387fd44dd736255432d76aedd020",
+      "sha256": "28202ab0abcf72316684b21adb1068910b2306fa864dc170c542abd52b5ff239",
       "api": 4,
-      "details": "纯歌词模式：偶数句固定左上、奇数句固定右下，非演唱槽预载下一句，末句清空另一槽\n双语译文模式：有译文且开启「译」时，原文下方同步显示译文\n鼠标移开时不绘制任何底板或工具栏，仅显示带描边歌词；移回后可切歌、微调偏移、锁定或八向缩放\n完全基于 Plugin API v4 声明式浮窗与原生 60fps 数据绑定实现，无需修改软件本体"
+      "details": "用法：设置 → 歌词，打开「桌面歌词」，在「桌面歌词样式」里选「类 QQ 音乐样式」。窗口位置、大小、锁定和托盘开关与经典样式共用\n双行交错：偶数句固定在上行靠左、奇数句固定在下行靠右，当前句还没唱完，下一句已经在另一行等着；也可以切成单行居中\n四套配色（经典绿、冰蓝、樱粉、琥珀），或自定义未唱 / 已唱渐变和描边；字体、粗细、字号可调；有译文时可在下方显示译文\n两行同组自适应字号：长句放不下时两行一起缩小（最小 80%），再长才省略；间奏时显示倒计时圆点\n鼠标移上去显示播放控制、译文开关、歌词偏移和锁定按钮，移开后只留带描边的歌词\n全局快捷键（Windows，需要授予「全局快捷键」权限）：Ctrl+Alt+D 开关这个样式，Ctrl+Alt+L 锁定 / 解锁\n用 Plugin API v4 的 layout(ctx) 和画面节点实现，不需要修改软件本体；旧版本体上自动退回独立浮窗",
+      "screenshots": [
+        "screenshots/qq_desktop_lyric-1.jpg",
+        "screenshots/qq_desktop_lyric-2.jpg"
+      ]
     },
     {
       "id": "qqmusic",
@@ -190,7 +211,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "qqmusic.js",
-      "sha256": "4b79579d7862fcfe275df7fcced74fdc6cf0af21afe4fb44f04a2bacf2d80e97",
+      "sha256": "93a8a3d49dbdc3bbfe3be65d11cf6e757bfef2fc504d7e3fb92a420500ad8a24",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词\n私人 FM、每日推荐、推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选\n评论 / 楼中楼 / 点赞 / 发表，相似推荐\n个人主页、听歌排行与播放上报",
       "screenshots": [
@@ -207,7 +228,7 @@
       "minHost": "0.7.1",
       "permissions": "player.control, storage",
       "url": "scrub.js",
-      "sha256": "ad12c89d1cf5b4523a37cfbb883e5cdd11f42c181638b2281cece01a671bff39",
+      "sha256": "88ce1b951b1d3c9c360bfd7c03a60fba55aebbbfde41470a2eaf4d4591b096e1",
       "api": 4,
       "details": "按住「下一首」逐渐加速快进，按住「上一首」分段快退，松手恢复正常速度\n三套预设：磁带变速变调 / 原调倍速 / 极速巡航，长按触发时长可调\n关闭或删除插件即恢复纯点击切歌",
       "screenshots": [
@@ -224,7 +245,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "soundcloud.js",
-      "sha256": "608676e072e32f518da1147f018c1d08d37645662355236aad6be5f8b232fb2e",
+      "sha256": "1346a86fac2aabdf165c81bbeddc51030f8c6282a9af6c12d7bfb4664ee580b3",
       "api": 4,
       "details": "自动获取 client_id，单曲 / 专辑 / 歌单 / 艺人 / 用户搜索与联想词\nHLS 与直链音频播放，流派趋势榜单与精选歌单\n每日推荐、私人 FM、新歌、相似曲目，歌手主页与曲目评论\n内嵌网页登录或粘贴 Cookie，同步个人喜欢与歌单",
       "screenshots": [
@@ -241,7 +262,7 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, storage",
       "url": "vibe_board.js",
-      "sha256": "b8243bddf1262937133aeb08470433caca17952197d4b9c5ec3e9e1e95917af6",
+      "sha256": "653bbdf3e4d082aa7859ceb358ba27b18021c79a25b0ceb8af78a3d086eda12d",
       "api": 4,
       "details": "实时显示当前播放的封面与曲库概况\n记录听歌心情打卡，可联动打开 3D 封面墙\n整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v4）",
       "screenshots": [
