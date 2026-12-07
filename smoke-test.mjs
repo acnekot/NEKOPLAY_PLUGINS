@@ -20,10 +20,10 @@ const HOST_FEATURES = [
   'lyric.transform', 'page.route', 'crypto.sha', 'crypto.hmac', 'ui.copy', 'net.hosts', 'perms.query', 'menu.track', 'meters.bar',
   'overlay.window', 'overlay.surface', 'overlay.layoutFn', 'settings.section', 'tray.menu', 'commands', 'layout.tokens', 'lyric.binding',
   'view.box', 'view.style', 'view.fit', 'view.sweep', 'view.live', 'view.transition', 'view.toolbarColor',
-  'settings.when', 'settings.color', 'settings.text',
+  'settings.when', 'settings.color', 'settings.text', 'settings.desklyric', 'settings.button',
 ];
 // v4 首版本体：只有声明式浮窗和静态节点树。用 nk.host.has() 探测的插件在这里要走得通，或者明确提示「需要更新」
-const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text))/.test(f));
+const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text|desklyric|button))/.test(f));
 
 // ---------- 节点树护栏（与本体 PluginOverlayRuntime / 渲染器一致） ----------
 const MAX_NODES = 200;

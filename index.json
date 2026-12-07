@@ -136,15 +136,15 @@
       "id": "now_playing_card",
       "name": "正在播放小卡片",
       "type": "feature",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": "NEKOPLAY",
       "desc": "置顶的小卡片显示正在播放的歌名、歌手和进度，按窗口大小自动换排版；也是 layout(ctx) 独立浮窗的最小示例",
       "minHost": "0.7.1",
       "permissions": "storage, overlay",
       "url": "now_playing_card.js",
-      "sha256": "8d67fb12ec51121cdb512fe5cc76e61dcc826b8fe4ce06256aaa955baa150c52",
+      "sha256": "7fecfc6ed60d79ed0bc6a782e2baaecffcad1522875e8be9ddd9830e1d422fca",
       "api": 4,
-      "details": "用法：设置 → 桌面 →「开关正在播放小卡片」。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮\n窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义\n不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么\n用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改",
+      "details": "用法：设置 → 桌面 →「正在播放小卡片」右边的显示 / 隐藏按钮（0.7.1 上是「开关正在播放小卡片」一行）。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮\n窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义\n不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么\n用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改",
       "screenshots": [
         "screenshots/now_playing_card-1.jpg"
       ]

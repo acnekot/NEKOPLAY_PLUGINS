@@ -1,13 +1,13 @@
 // @id now_playing_card
 // @name 正在播放小卡片
 // @type feature
-// @version 1.0.0
+// @version 1.0.1
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, overlay
 // @author NEKOPLAY
 // @desc 置顶的小卡片显示正在播放的歌名、歌手和进度，按窗口大小自动换排版；也是 layout(ctx) 独立浮窗的最小示例
-// @details 用法：设置 → 桌面 →「开关正在播放小卡片」。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮
+// @details 用法：设置 → 桌面 →「正在播放小卡片」右边的显示 / 隐藏按钮（0.7.1 上是「开关正在播放小卡片」一行）。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮
 // @details 窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义
 // @details 不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么
 // @details 用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改
@@ -93,7 +93,8 @@ nk.registerFeature({
   }],
 
   settings: [
-    { section: 'desktop', key: 'toggle', type: 'action', title: '开关正在播放小卡片', desc: '置顶显示歌名、歌手和进度；解锁时可以拖动和缩放', action: 'overlay.toggle:card' },
+    // 新本体把 action 显示成按钮，文字按浮窗真实状态显示「显示 / 隐藏」（settings.button）；旧本体还是整行，标题里写明是开关
+    { section: 'desktop', key: 'toggle', type: 'action', title: has('settings.button') ? '正在播放小卡片' : '开关正在播放小卡片', desc: '置顶显示歌名、歌手和进度；解锁时可以拖动和缩放', action: 'overlay.toggle:card' },
     { section: 'desktop', key: 'look', type: 'select', title: '小卡片外观',
       options: [{ value: 'card', label: '卡片' }, { value: 'bare', label: '只显示文字' }], default: 'card' },
     { section: 'desktop', key: 'opacity', type: 'slider', title: '卡片不透明度', min: 0.4, max: 1, step: 0.05, default: 0.92, when: { look: 'card' } },
