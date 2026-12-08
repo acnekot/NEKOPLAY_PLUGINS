@@ -1,7 +1,7 @@
 // @id bilibili
 // @name 哔哩哔哩
 // @type source
-// @version 1.6.2
+// @version 1.6.3
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -856,15 +856,15 @@ nk.register({
   async account() {
     const c = getCred();
     if (!c) return null;
-    try {
-      const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
-      if (j && j.code === 0 && j.data && j.data.isLogin) {
-        const uid = String(j.data.mid);
-        nk.store.set('uid', uid);
-        return { uid, name: cleanText(j.data.uname), avatar: pic(j.data.face) };
-      }
-    } catch (e) {}
-    return null;
+    // 网络错误照常抛出：宿主会沿用上次的账号并重试；只有接口明确说没登录才返回 null
+    const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+    if (j && j.code === 0 && j.data && j.data.isLogin) {
+      const uid = String(j.data.mid);
+      nk.store.set('uid', uid);
+      return { uid, name: cleanText(j.data.uname), avatar: pic(j.data.face) };
+    }
+    if (j && (j.code === -101 || j.code === 0)) return null;
+    throw new Error('哔哩哔哩账号信息获取失败（' + (j && j.code) + '）');
   },
 
   async user(id) {

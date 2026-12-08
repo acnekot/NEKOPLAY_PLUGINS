@@ -1,7 +1,7 @@
 // @id netease
 // @name 网易云音乐
 // @type source
-// @version 1.3.1
+// @version 1.3.2
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -246,7 +246,8 @@ nk.register({
   // ---------- 账号 ----------
   async account() {
     if (!loggedIn()) return null;
-    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
+    // 接口正常但没有 profile：登录失效，返回 null（宿主据此显示未登录）；网络错误、风控照常抛错，宿主会沿用上次的账号并重试
+    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) return null;
     uidCache = String(p.userId);
     return { uid: uidCache, name: p.nickname, avatar: pic(p.avatarUrl) };
   },

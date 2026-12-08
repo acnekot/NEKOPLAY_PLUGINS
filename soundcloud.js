@@ -1,7 +1,7 @@
 // @id soundcloud
 // @name SoundCloud
 // @type source
-// @version 1.2.1
+// @version 1.2.2
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -822,7 +822,10 @@ nk.register({
           avatar: art(me.avatar_url),
         };
       }
-    } catch (e) {}
+    } catch (e) {
+      // 令牌失效才算没登录；网络错误照常抛出，宿主会沿用上次的账号并重试
+      if (!/HTTP 40[13]/.test(String(e && e.message))) throw e;
+    }
     return null;
   },
 
