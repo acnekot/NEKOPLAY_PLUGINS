@@ -37,6 +37,20 @@
       ]
     },
     {
+      "id": "dlna_cast",
+      "name": "DLNA 投放",
+      "type": "feature",
+      "version": "1.0.0",
+      "author": "NEKOPLAY",
+      "desc": "把本地歌投到局域网里的 DLNA 音箱、电视播放",
+      "minHost": "0.7.1",
+      "permissions": "storage, lan, lan.serve",
+      "url": "dlna_cast.js",
+      "sha256": "7e1ce3301fcf8d53b8ad2692b0e0d5a828f938b24c33d1ed1bc1f44071b854fb",
+      "api": 4,
+      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理"
+    },
+    {
       "id": "geom_motion",
       "name": "点线面几何动效",
       "type": "motion",
