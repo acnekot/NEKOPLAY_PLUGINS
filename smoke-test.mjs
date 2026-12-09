@@ -24,11 +24,14 @@ const HOST_FEATURES = [
   // 底座接口（NEKOPLAY#55，本体 PluginBase.FEATURES）
   'player.snapshot', 'events.player', 'player.resolveTrack', 'player.handoff', 'player.mode', 'events.on',
   'ui.confirm', 'ui.prompt', 'ui.choose', 'net.session', 'net.pair', 'backup.transport', 'credentials.sync', 'bus',
+  // NEKOPLAY#57：命令回执、接力事务、配置快照、设备身份、二维码、生命周期、账号迁移、远端会话
+  'player.execute', 'player.items', 'player.handoffTx', 'player.localRefs', 'backup.snapshot',
+  'events.lifecycle', 'device.identity', 'ui.qr', 'accounts.migrate', 'player.remote',
   // 只有桌面端有（本体 PluginBridge.features()）；冒烟测试按桌面端跑
   'lan.serve', 'lan.discover',
 ];
 // v4 首版本体：只有声明式浮窗和静态节点树。用 nk.host.has() 探测的插件在这里要走得通，或者明确提示「需要更新」
-const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(lan\.|overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text|desklyric|button)|player\.(snapshot|resolveTrack|handoff|mode)|events\.(player|on)|ui\.(confirm|prompt|choose)|net\.|backup\.|credentials\.|bus$)/.test(f));
+const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(lan\.|overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text|desklyric|button)|player\.(snapshot|resolveTrack|handoff|handoffTx|mode|execute|items|localRefs|remote)|events\.(player|on|lifecycle)|ui\.(confirm|prompt|choose|qr)|net\.|backup\.|credentials\.|bus$|device\.|accounts\.)/.test(f));
 
 // ---------- 节点树护栏（与本体 PluginOverlayRuntime / 渲染器一致） ----------
 const MAX_NODES = 200;
