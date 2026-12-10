@@ -35,6 +35,18 @@ const { j: hostFeatures, src: featuresSrc } = await loadHostFeatures();
 const HOST_FEATURES = [...hostFeatures.base, ...hostFeatures.conditional.filter((c) => c.platforms.includes('desktop')).map((c) => c.name)];
 // v4 首版本体：只有声明式浮窗和静态节点树。用 nk.host.has() 探测的插件在这里要走得通，或者明确提示「需要更新」
 const LEGACY_V4_FEATURES = hostFeatures.snapshots['v4-first'];
+// 能力等级（features.levels）：没写的按 1 级；本体认得的全部能力名（含别的平台才有的）
+const LEVELS = hostFeatures.levels || {};
+const KNOWN = new Set([...hostFeatures.base, ...hostFeatures.conditional.map((c) => c.name)]);
+const parseReq = (r) => { const m = /^(.+)@(\d+)$/.exec(String(r).trim()); return m ? [m[1], Number(m[2])] : [String(r).trim(), 1]; };
+const levelOf = (features, name) => (features.includes(name) ? (LEVELS[name] ?? 1) : 0);
+// 插件写的能力名（has 探测和 @requires）本体得认得、等级不能超过本体给的，否则是笔误或者要等本体更新
+function checkFeatureName(file, what, req) {
+  const [name, lv] = parseReq(req);
+  if (!KNOWN.has(name)) throw new Error(`${file}: ${what} ${JSON.stringify(req)} is not a host feature`);
+  if (lv > (LEVELS[name] ?? 1)) throw new Error(`${file}: ${what} ${req} is above host level ${LEVELS[name] ?? 1}`);
+  return [name, lv];
+}
 console.log(`host features: ${HOST_FEATURES.length} from ${featuresSrc}`);
 
 // ---------- 节点树护栏（与本体 PluginOverlayRuntime / 渲染器一致） ----------
@@ -296,7 +308,14 @@ function load(file, src, features) {
     registerPage: (o) => { reg = o; regKind = 'page'; },
     registerMotion: (o) => { reg = o; regKind = 'motion'; },
     registerMeters: (o) => { reg = o; regKind = 'meter'; },
-    host: { version: '0.7.1', platform: 'desktop', lang: 'zh-CN', api: 4, features: features, has: (f) => features.includes(f) },
+    // 首版 v4 本体没有等级：has('x@2') 自然是 false，也没有 level()
+    host: features === LEGACY_V4_FEATURES
+      ? { version: '0.7.1', platform: 'desktop', lang: 'zh-CN', api: 4, features, has: (f) => features.includes(f) }
+      : {
+          version: '0.7.1', platform: 'desktop', lang: 'zh-CN', api: 4, features,
+          level: (f) => levelOf(features, String(f)),
+          has: (f) => { const [n, lv] = parseReq(f); return /@\d+$/.test(String(f)) ? levelOf(features, n) >= lv : features.includes(String(f)); },
+        },
   };
   const ctx = vm.createContext({ nk, console: { log: noop, warn: noop, error: noop } });
   vm.runInContext(src, ctx, { filename: file, timeout: 3000 });
@@ -338,6 +357,17 @@ for (const file of files) {
   const entry = byId.get(meta.id);
   if (!entry) throw new Error(`${file}: missing from index.json`);
   if (entry.version !== meta.version) throw new Error(`${file}: index.json version mismatch (${entry.version} != ${meta.version})`);
+
+  for (const m of src.matchAll(/nk\.host\.(?:has|level)\(\s*['"]([^'"]+)['"]/g)) checkFeatureName(file, 'nk.host probe', m[1]);
+  const requires = (meta.requires || '').split(',').map((r) => r.trim()).filter(Boolean);
+  if ((entry.requires || '') !== (meta.requires || '')) throw new Error(`${file}: index.json requires out of date (run gen-index.py)`);
+  const unmet = requires.map((r) => checkFeatureName(file, '@requires', r)).filter(([n, lv]) => levelOf(HOST_FEATURES, n) < lv);
+  if (unmet.length) {
+    // 只在别的平台有的能力：桌面端本体会拒绝安装，这里没法跑
+    console.log(`SKIP ${file.padEnd(21)} desktop lacks @requires ${unmet.map(([n, lv]) => (lv > 1 ? `${n}@${lv}` : n)).join(', ')}`);
+    checked++;
+    continue;
+  }
 
   const { reg, regKind } = load(file, src, HOST_FEATURES);
   if (!reg || typeof reg !== 'object') throw new Error(`${file}: did not call nk.register*`);

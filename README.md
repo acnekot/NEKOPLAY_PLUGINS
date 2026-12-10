@@ -25,6 +25,7 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
    - `// @feature <槽位名>`（`feature` 类型必填）
    - `// @version <语义化版本号>`
    - `// @minHost <最低宿主版本>`（可选，如 `0.6.8`）
+   - `// @requires <能力列表>`（可选，如 `lan.serve, nk.bus@2`；没有就不能用的能力才写，本体缺了会拒绝安装。能力名和等级见本体 `docs/plugin-features.json`，「能力等级与 `@requires`」一节讲怎么用；能用 `nk.host.has()` 探测后退的就别写）
    - `// @permissions <权限列表>`（如 `network, storage, player.control, lyric`；只声明真正用到的，中 / 高风险权限安装时要用户确认，见本体仓库 `docs/plugin-api.md`「安全模型」）
    - `// @hosts <域名列表>`（可选，只访问这些域名时写上，安装确认框会显示，用户更放心）
    - `// @author <作者>`

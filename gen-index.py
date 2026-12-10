@@ -31,7 +31,7 @@ for f in sorted(os.listdir(here)):
     if 'id' not in meta:
         continue
     meta.setdefault('type', 'source')
-    it = {k: meta[k] for k in ('id', 'name', 'type', 'version', 'author', 'desc', 'minHost', 'permissions') if k in meta} | {'url': f}
+    it = {k: meta[k] for k in ('id', 'name', 'type', 'version', 'author', 'desc', 'minHost', 'permissions', 'requires') if k in meta} | {'url': f}
     # 脚本 SHA-256：客户端下载后核对，对不上拒绝安装（防镜像篡改 / 未同步）
     it['sha256'] = hashlib.sha256(open(os.path.join(here, f), 'rb').read()).hexdigest()
     if meta.get('api', '').isdigit():
