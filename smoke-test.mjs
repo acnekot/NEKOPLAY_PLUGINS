@@ -12,28 +12,30 @@ if (!files.length) throw new Error('No .js plugin files found');
 const index = JSON.parse(fs.readFileSync(path.join(root, 'index.json'), 'utf8'));
 const byId = new Map((index.plugins || []).map((p) => [p.id, p]));
 
-// 与本体 PluginBridge.FEATURES 保持一致（只增不减）
-const HOST_FEATURES = [
-  'player.read', 'player.control', 'library.read', 'ui.toast', 'ui.open', 'ui.openUrl', 'ui.refresh',
-  'timer', 'entries.nav', 'entries.home', 'actions.track', 'events.track', 'events.play', 'events.like',
-  'nodes.switch', 'nodes.slider', 'nodes.select', 'nodes.input', 'nodes.image', 'nodes.item', 'nodes.progress', 'nodes.tracks',
-  'lyric.transform', 'page.route', 'crypto.sha', 'crypto.hmac', 'ui.copy', 'net.hosts', 'perms.query', 'menu.track', 'meters.bar',
-  'overlay.window', 'overlay.surface', 'overlay.layoutFn', 'settings.section', 'tray.menu', 'commands', 'layout.tokens', 'lyric.binding',
-  'view.box', 'view.style', 'view.fit', 'view.sweep', 'view.live', 'view.transition', 'view.toolbarColor',
-  'settings.when', 'settings.color', 'settings.text', 'settings.desklyric', 'settings.button',
-  // 底座接口（NEKOPLAY#55，本体 PluginBase.FEATURES）
-  'player.snapshot', 'events.player', 'player.resolveTrack', 'player.handoff', 'player.mode', 'events.on',
-  'ui.confirm', 'ui.prompt', 'ui.choose', 'net.session', 'net.pair', 'backup.transport', 'credentials.sync', 'bus',
-  // NEKOPLAY#57：命令回执、接力事务、配置快照、设备身份、二维码、生命周期、账号迁移、远端会话
-  'player.execute', 'player.items', 'player.handoffTx', 'player.localRefs', 'backup.snapshot',
-  'events.lifecycle', 'device.identity', 'ui.qr', 'accounts.migrate', 'player.remote',
-  // 有系统密钥库的设备才报（NEKOPLAY#57 设备凭证、#58 独立登录会话）；桌面端都有
-  'storage.secure', 'source.sessions', 'auth.slot', 'source.resolvePlayback',
-  // 只有桌面端有（本体 PluginBridge.features()）；冒烟测试按桌面端跑
-  'lan.serve', 'lan.discover',
-];
+// 本体能力表：读本体仓库生成的 docs/plugin-features.json，不在这里手抄。
+// 来源依次是：环境变量 NEKOPLAY_FEATURES（文件路径或网址）→ GitHub 上本体 main 分支 → 旁边目录里的本体仓库
+const FEATURES_URL = 'https://raw.githubusercontent.com/acnekot/NEKOPLAY/main/docs/plugin-features.json';
+async function loadHostFeatures() {
+  const read = async (src) => /^https?:/.test(src)
+    ? (await fetch(src, { signal: AbortSignal.timeout(15000) }).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); }))
+    : fs.readFileSync(src, 'utf8');
+  const env = process.env.NEKOPLAY_FEATURES;
+  const tried = [];
+  for (const src of env ? [env] : [FEATURES_URL, '../NEKOPLAY/docs/plugin-features.json', '../nekoplay/docs/plugin-features.json']) {
+    try {
+      const j = JSON.parse(await read(src));
+      if (j.format !== 1 || !Array.isArray(j.base)) throw new Error('unknown format');
+      return { j, src };
+    } catch (e) { tried.push(`${src}: ${e.message}`); }
+  }
+  throw new Error(`Cannot load host features (set NEKOPLAY_FEATURES to a path or URL):\n  ${tried.join('\n  ')}`);
+}
+const { j: hostFeatures, src: featuresSrc } = await loadHostFeatures();
+// 冒烟测试按桌面端跑：各平台都有的 + 桌面端会报出的
+const HOST_FEATURES = [...hostFeatures.base, ...hostFeatures.conditional.filter((c) => c.platforms.includes('desktop')).map((c) => c.name)];
 // v4 首版本体：只有声明式浮窗和静态节点树。用 nk.host.has() 探测的插件在这里要走得通，或者明确提示「需要更新」
-const LEGACY_V4_FEATURES = HOST_FEATURES.filter((f) => !/^(lan\.|overlay\.surface|overlay\.layoutFn|view\.|settings\.(when|color|text|desklyric|button)|player\.(snapshot|resolveTrack|handoff|handoffTx|mode|execute|items|localRefs|remote)|events\.(player|on|lifecycle)|ui\.(confirm|prompt|choose|qr)|net\.|backup\.|credentials\.|bus$|device\.|accounts\.|storage\.secure|source\.|auth\.)/.test(f));
+const LEGACY_V4_FEATURES = hostFeatures.snapshots['v4-first'];
+console.log(`host features: ${HOST_FEATURES.length} from ${featuresSrc}`);
 
 // ---------- 节点树护栏（与本体 PluginOverlayRuntime / 渲染器一致） ----------
 const MAX_NODES = 200;
