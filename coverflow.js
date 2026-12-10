@@ -1,5 +1,7 @@
 // @id coverflow
 // @name 3D 封面墙
+// @name:en 3D Cover Flow
+// @name:ja 3D カバーフロー
 // @type feature
 // @feature coverflow
 // @version 2.1.0
@@ -7,6 +9,8 @@
 // @permissions library.read, player.control, sensor.tilt, ui.sidebar, storage
 // @author NEKOPLAY
 // @desc 经典 3D 透视封面墙，像翻唱片一样挑专辑
+// @desc:en Classic 3D perspective cover wall: flip through albums like records
+// @desc:ja クラシックな 3D 遠近カバーウォール。レコードをめくるようにアルバムを選べます
 // @details 透明 CD 塑料壳与亚克力厚边，3D 旋身翻盖放大
 // @details 桌面端一键收起侧栏全屏浏览；手机竖屏直接进专辑，横屏自动展开封面墙
 // @details 支持重力感应视差（手机），参数与预设可在插件里热调

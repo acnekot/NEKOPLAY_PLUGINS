@@ -29,6 +29,7 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
    - `// @hosts <域名列表>`（可选，只访问这些域名时写上，安装确认框会显示，用户更放心）
    - `// @author <作者>`
    - `// @desc <简介>`
+   - `// @name:en <英文名>`、`// @desc:ja <日文简介>`、`// @details:zh-TW <繁体详情>`（可选，其它语言的名字 / 简介 / 详情；本体按界面语言显示，没有就用原文，旧版本体会忽略这些行；`gen-index.py` 会写进 `index.json` 的 `i18n`）
    - `// @details <详情段落>`（可写多行，插件详情页逐段显示）
    - `// @screenshots screenshots/xxx-1.jpg, screenshots/xxx-2.jpg`（可选，相对本仓库根目录，建议 1600×1000）
    - `// @api 1 | 2 | 3 | 4`（新插件请用 4，接口说明见本体仓库 `docs/plugin-api.md`；浮窗、桌面歌词样式这类画面插件见 `docs/plugin-api-v4.md`）

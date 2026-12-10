@@ -1,5 +1,7 @@
 // @id qq_desktop_lyric
 // @name 类 QQ 桌面歌词
+// @name:en QQ-style Desktop Lyrics
+// @name:ja QQ 風デスクトップ歌詞
 // @type feature
 // @version 2.0.0
 // @api 4
@@ -7,6 +9,8 @@
 // @permissions storage, overlay, tray, hotkeys, player.read, player.control
 // @author NEKOPLAY
 // @desc 类 QQ 音乐风格的桌面歌词样式：奇偶双行交错、渐变扫色、换句淡入，和经典样式共用同一个桌面歌词窗口
+// @desc:en QQ Music style desktop lyrics: alternating two lines, gradient sweep and fade-in on line change; shares the desktop lyric window with the classic style
+// @desc:ja QQ 音楽風のデスクトップ歌詞：2 行を交互に表示、グラデーションのワイプ、行の切り替えでフェードイン。クラシックスタイルと同じデスクトップ歌詞ウィンドウを使います
 // @details 用法：设置 → 歌词，打开「桌面歌词」，在「桌面歌词样式」里选「类 QQ 音乐样式」。窗口位置、大小、锁定和托盘开关与经典样式共用
 // @details 双行交错：偶数句固定在上行靠左、奇数句固定在下行靠右，当前句还没唱完，下一句已经在另一行等着；也可以切成单行居中
 // @details 四套配色（经典绿、冰蓝、樱粉、琥珀），或自定义未唱 / 已唱渐变和描边；字体、粗细、字号可调；有译文时可在下方显示译文

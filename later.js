@@ -1,5 +1,7 @@
 // @id later
 // @name 稍后再听
+// @name:en Listen Later
+// @name:ja あとで聴く
 // @type feature
 // @version 1.1.0
 // @api 4
@@ -7,6 +9,8 @@
 // @permissions storage, player.control
 // @author NEKOPLAY
 // @desc 把歌收进「稍后再听」，攒着一起播
+// @desc:en Save songs to Listen Later and play them all together
+// @desc:ja 曲を「あとで聴く」に入れて、まとめて再生
 // @details 任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单
 // @details 侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放
 // @details 可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首

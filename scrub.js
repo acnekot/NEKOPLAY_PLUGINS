@@ -1,5 +1,7 @@
 // @id scrub
 // @name 长按变速快进
+// @name:en Hold to Seek
+// @name:ja 長押しで早送り
 // @type feature
 // @feature scrub
 // @version 1.1.0
@@ -7,6 +9,8 @@
 // @permissions player.control, storage
 // @author NEKOPLAY
 // @desc 长按上一首 / 下一首，变速快进快退
+// @desc:en Hold previous / next to fast-forward or rewind at variable speed
+// @desc:ja 前の曲 / 次の曲を長押しして、可変速で早送り・巻き戻し
 // @details 按住「下一首」逐渐加速快进，按住「上一首」分段快退，松手恢复正常速度
 // @details 三套预设：磁带变速变调 / 原调倍速 / 极速巡航，长按触发时长可调
 // @details 关闭或删除插件即恢复纯点击切歌

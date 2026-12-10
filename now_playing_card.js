@@ -1,5 +1,7 @@
 // @id now_playing_card
 // @name 正在播放小卡片
+// @name:en Now Playing Card
+// @name:ja 再生中カード
 // @type feature
 // @version 1.0.1
 // @api 4
@@ -7,6 +9,8 @@
 // @permissions storage, overlay
 // @author NEKOPLAY
 // @desc 置顶的小卡片显示正在播放的歌名、歌手和进度，按窗口大小自动换排版；也是 layout(ctx) 独立浮窗的最小示例
+// @desc:en A small always-on-top card with the current song, artist and progress that rearranges itself to fit the window; also the smallest example of a standalone layout(ctx) overlay
+// @desc:ja 再生中の曲名・アーティスト・進行状況を表示する最前面の小さなカード。ウィンドウの大きさに合わせてレイアウトが変わります。layout(ctx) 単独オーバーレイの最小サンプルでもあります
 // @details 用法：设置 → 桌面 →「正在播放小卡片」右边的显示 / 隐藏按钮（0.7.1 上是「开关正在播放小卡片」一行）。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮
 // @details 窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义
 // @details 不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么

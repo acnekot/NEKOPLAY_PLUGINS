@@ -1,11 +1,15 @@
 // @id kugou
 // @name 酷狗音乐（概念版）
+// @name:en Kugou Music (Concept)
+// @name:ja 酷狗音楽（コンセプト版）
 // @type source
 // @version 2.6.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc 酷狗概念版音源：搜索、VIP 取流、日推与私人 FM
+// @desc:en Kugou Concept source: search, VIP streams, daily picks and personal FM
+// @desc:ja 酷狗コンセプト版の音源：検索、VIP ストリーム、デイリーおすすめ、パーソナル FM
 // @details 单曲 / 专辑 / 歌手 / 歌单搜索，热搜与联想词
 // @details 歌单广场、排行榜、新碟新歌、每日推荐、私人 FM
 // @details 评论区与楼中楼、相似歌曲、歌手专辑与 MV、云盘

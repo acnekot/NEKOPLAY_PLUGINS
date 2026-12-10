@@ -1,11 +1,15 @@
 // @id qqmusic
 // @name QQ 音乐
+// @name:en QQ Music
+// @name:ja QQ 音楽
 // @type source
 // @version 1.10.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc QQ 音乐音源：搜索、QRC 逐字歌词、日推与私人 FM
+// @desc:en QQ Music source: search, QRC word-by-word lyrics, daily picks and personal FM
+// @desc:ja QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめ、パーソナル FM
 // @details 单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词
 // @details 私人 FM、每日推荐、推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选
 // @details 评论 / 楼中楼 / 点赞 / 发表，相似推荐

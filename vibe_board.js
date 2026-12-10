@@ -1,11 +1,15 @@
 // @id vibe_board
 // @name 听歌氛围看板
+// @name:en Listening Vibe Board
+// @name:ja リスニングムードボード
 // @type page
 // @version 1.1.0
 // @minHost 0.7.1
 // @permissions library.read, player.control, storage
 // @author NEKOPLAY
 // @desc 声明式页面插件示例：听歌氛围看板
+// @desc:en Declarative page plugin example: a board for your listening vibe
+// @desc:ja 宣言的ページプラグインのサンプル：リスニングのムードボード
 // @details 实时显示当前播放的封面与曲库概况
 // @details 记录听歌心情打卡，可联动打开 3D 封面墙
 // @details 整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v4）

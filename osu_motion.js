@@ -1,11 +1,15 @@
 // @id osu_motion
 // @name osu!stable 动效引擎
+// @name:en osu!stable Motion
+// @name:ja osu!stable モーション
 // @type motion
 // @version 2.5.0
 // @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 选歌架式瀑布入场与侧栏留尾滑出
+// @desc:en Song-select style cascading entrances and side-panel slide-outs with trails
+// @desc:ja 選曲画面風のカスケード登場と、残像付きのサイドパネルのスライドアウト
 // @details 列表逐项瀑布入场，悬停时弹出位移
 // @details 设置侧栏留尾滑出
 // @details 支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调

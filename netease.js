@@ -1,11 +1,15 @@
 // @id netease
 // @name 网易云音乐
+// @name:en NetEase Cloud Music
+// @name:ja NetEase Cloud Music
 // @type source
 // @version 1.3.2
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc 网易云音源：搜索、逐字歌词、日推与私人 FM
+// @desc:en NetEase source: search, word-by-word lyrics, daily picks and personal FM
+// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ、パーソナル FM
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘

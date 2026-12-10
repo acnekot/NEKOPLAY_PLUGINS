@@ -6,6 +6,8 @@
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc SoundCloud 音源：搜索、趋势榜单与个人喜欢同步
+// @desc:en SoundCloud source: search, trending charts and likes sync
+// @desc:ja SoundCloud の音源：検索、トレンドチャート、いいねの同期
 // @details 自动获取 client_id，单曲 / 专辑 / 歌单 / 艺人 / 用户搜索与联想词
 // @details HLS 与直链音频播放，流派趋势榜单与精选歌单
 // @details 每日推荐、私人 FM、新歌、相似曲目，歌手主页与曲目评论

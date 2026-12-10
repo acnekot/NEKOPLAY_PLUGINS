@@ -1,5 +1,7 @@
 // @id dlna_cast
 // @name DLNA 投放
+// @name:en DLNA Cast
+// @name:ja DLNA キャスト
 // @type feature
 // @version 1.0.0
 // @api 4
@@ -7,6 +9,8 @@
 // @permissions storage, lan, lan.serve
 // @author NEKOPLAY
 // @desc 把本地歌投到局域网里的 DLNA 音箱、电视播放
+// @desc:en Play local songs on DLNA speakers and TVs on your network
+// @desc:ja ローカルの曲を LAN 内の DLNA スピーカーやテレビで再生
 // @details 曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投
 // @details 「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口
 // @details 投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回

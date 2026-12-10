@@ -1,11 +1,15 @@
 // @id bilibili
 // @name 哔哩哔哩
+// @name:en Bilibili
+// @name:ja ビリビリ
 // @type source
 // @version 1.6.3
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
 // @desc 把 B 站视频当歌听：搜索、高音质音频、收藏夹同步
+// @desc:en Listen to Bilibili videos as music: search, high-quality audio, favorites sync
+// @desc:ja ビリビリ動画を音楽として聴く：検索、高音質オーディオ、お気に入り同期
 // @details 搜索视频、UP 主和用户，分 P 与 UP 主合集按专辑展示
 // @details DASH 音频流，支持 Hi-Res / FLAC 无损
 // @details 每日推荐、随机电台、相似推荐与新歌榜单

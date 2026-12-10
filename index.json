@@ -11,12 +11,22 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "bilibili.js",
-      "sha256": "9df4c9932b7412d145a59d15c898f8828cfeb0af98100f1d8367b44195f02935",
+      "sha256": "0dde86b464287177aedcfa851b5f23cdc6b2948150335aad078e1c304a3c7047",
       "api": 4,
       "details": "搜索视频、UP 主和用户，分 P 与 UP 主合集按专辑展示\nDASH 音频流，支持 Hi-Res / FLAC 无损\n每日推荐、随机电台、相似推荐与新歌榜单\nCC 字幕自动转成歌词，视频评论区（热门 / 最新 / 楼中楼 / 点赞 / 回复）\n扫码登录后同步收藏夹和稍后再看，支持点赞、关注、收藏夹管理",
       "screenshots": [
         "screenshots/bilibili-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Bilibili",
+          "desc": "Listen to Bilibili videos as music: search, high-quality audio, favorites sync"
+        },
+        "ja": {
+          "name": "ビリビリ",
+          "desc": "ビリビリ動画を音楽として聴く：検索、高音質オーディオ、お気に入り同期"
+        }
+      }
     },
     {
       "id": "coverflow",
@@ -28,13 +38,23 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, sensor.tilt, ui.sidebar, storage",
       "url": "coverflow.js",
-      "sha256": "15b04c391f9b212be1a3bb18d60fccd67bc913a9018e897dbdb1d825c2a463f5",
+      "sha256": "ce0eca52bba389f55a70e48faa4e220135d74c1b99fe3610fe3e6ef59b83b946",
       "api": 4,
       "details": "透明 CD 塑料壳与亚克力厚边，3D 旋身翻盖放大\n桌面端一键收起侧栏全屏浏览；手机竖屏直接进专辑，横屏自动展开封面墙\n支持重力感应视差（手机），参数与预设可在插件里热调",
       "screenshots": [
         "screenshots/coverflow-1.jpg",
         "screenshots/coverflow-2.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "3D Cover Flow",
+          "desc": "Classic 3D perspective cover wall: flip through albums like records"
+        },
+        "ja": {
+          "name": "3D カバーフロー",
+          "desc": "クラシックな 3D 遠近カバーウォール。レコードをめくるようにアルバムを選べます"
+        }
+      }
     },
     {
       "id": "dlna_cast",
@@ -46,9 +66,19 @@
       "minHost": "0.7.1",
       "permissions": "storage, lan, lan.serve",
       "url": "dlna_cast.js",
-      "sha256": "7e1ce3301fcf8d53b8ad2692b0e0d5a828f938b24c33d1ed1bc1f44071b854fb",
+      "sha256": "4ca9a95b2b2a4a2be582ad03f519dfad2b5d746276e427b826f4dee3b50ce528",
       "api": 4,
-      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理"
+      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理",
+      "i18n": {
+        "en": {
+          "name": "DLNA Cast",
+          "desc": "Play local songs on DLNA speakers and TVs on your network"
+        },
+        "ja": {
+          "name": "DLNA キャスト",
+          "desc": "ローカルの曲を LAN 内の DLNA スピーカーやテレビで再生"
+        }
+      }
     },
     {
       "id": "geom_motion",
@@ -60,12 +90,22 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "geom_motion.js",
-      "sha256": "68f4c474a947bd3d2929ae2cad8bdebeb98be393b280286abcd07133aa0091ea",
+      "sha256": "fe11aa459ae4cdfdb07ee524fc5b7f79cca8912eb2188041d18c7a0eb09357d6",
       "api": 4,
       "details": "封面与页面从左上原点先拉成一道光束线，再向下扫成面\n切歌、收起时沿原路反向缩回成一个点\n内置实机演示台，三套预设可热切换",
       "screenshots": [
         "screenshots/geom_motion-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Point-Line-Plane Motion",
+          "desc": "Geometric transitions that unfold from point to line to plane"
+        },
+        "ja": {
+          "name": "点・線・面モーション",
+          "desc": "点 → 線 → 面へと展開する幾何学的なモーション"
+        }
+      }
     },
     {
       "id": "kugou",
@@ -77,12 +117,22 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "kugou.js",
-      "sha256": "aa527df1568ef43a9771ec9841179aa0bbfac9865ab4b1464485595fd85f8e2e",
+      "sha256": "9aafb9d61f964bafeacac9fc191f263d9168c6987e794bc2751524fa6c69829a",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，热搜与联想词\n歌单广场、排行榜、新碟新歌、每日推荐、私人 FM\n评论区与楼中楼、相似歌曲、歌手专辑与 MV、云盘\n歌单管理、喜欢与关注，个人主页与听歌排行，曲库一键签到",
       "screenshots": [
         "screenshots/kugou-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Kugou Music (Concept)",
+          "desc": "Kugou Concept source: search, VIP streams, daily picks and personal FM"
+        },
+        "ja": {
+          "name": "酷狗音楽（コンセプト版）",
+          "desc": "酷狗コンセプト版の音源：検索、VIP ストリーム、デイリーおすすめ、パーソナル FM"
+        }
+      }
     },
     {
       "id": "later",
@@ -94,9 +144,19 @@
       "minHost": "0.7.1",
       "permissions": "storage, player.control",
       "url": "later.js",
-      "sha256": "681d61d13eb71693ff8b553ab1e6a14690d12a9f494d754388c05357400b3847",
+      "sha256": "7350e672bd9770bc8c25ce3b4c5fb0f913075429aedf43139dc30df94b95f393",
       "api": 4,
-      "details": "任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单\n侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放\n可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首\n只用插件接口 v4 实现（入口、菜单动作、设置挂载、曲目列表、切歌监听），不需要更新本体"
+      "details": "任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单\n侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放\n可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首\n只用插件接口 v4 实现（入口、菜单动作、设置挂载、曲目列表、切歌监听），不需要更新本体",
+      "i18n": {
+        "en": {
+          "name": "Listen Later",
+          "desc": "Save songs to Listen Later and play them all together"
+        },
+        "ja": {
+          "name": "あとで聴く",
+          "desc": "曲を「あとで聴く」に入れて、まとめて再生"
+        }
+      }
     },
     {
       "id": "lyric_translate",
@@ -108,13 +168,23 @@
       "minHost": "0.7.1",
       "permissions": "network, storage, lan, lyric",
       "url": "lyric_translate.js",
-      "sha256": "ee4d47cc99ab0a4647c285774b51063cecc347378e6a48e6b63451148115566c",
+      "sha256": "f30634ec1e326a74746020a38097d62ebc6a1b9bc63ac589b1197dac7ffb5708",
       "api": 4,
       "details": "没有译文的外语歌自动逐句翻译，译文显示在原句下方；先出原文，译文好了再补上\n大模型意译：Claude，或任何 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、Gemini、OpenRouter、本地 Ollama 等）\n也可用免 Key 的机器翻译（MyMemory / 谷歌）\n自动跳过和目标语言相同的歌与作词作曲信息行；同一首歌只翻一次，译文缓存在本地\nAPI Key 只保存在本机，只发给你选的翻译服务",
       "screenshots": [
         "screenshots/lyric_translate-1.jpg",
         "screenshots/lyric_translate-2.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Lyric Translation",
+          "desc": "Translate foreign-language lyrics automatically; can use a large language model"
+        },
+        "ja": {
+          "name": "歌詞翻訳",
+          "desc": "外国語の歌詞を自動で翻訳。大規模言語モデルも使えます"
+        }
+      }
     },
     {
       "id": "meters",
@@ -125,9 +195,19 @@
       "desc": "实时频谱、波形、相位、示波器、响度（LUFS）与瀑布频谱；桌面吸附屏幕边缘置顶，手机在播放页显示仪表带",
       "minHost": "0.7.1",
       "url": "meters.js",
-      "sha256": "d46a73af70fd70033ae5e32aa0ab380e486d6b37f168a12530265aae60b9e645",
+      "sha256": "e2cab21f0b6f4fd8bcc0c3464c3070356eb998417cc998825d7ec31494a49c3b",
       "api": 4,
-      "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU"
+      "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU",
+      "i18n": {
+        "en": {
+          "name": "Audio Meters",
+          "desc": "Real-time spectrum, waveform, phase, oscilloscope, loudness (LUFS) and waterfall; snaps to screen edges and stays on top on desktop, shows a meter strip on the phone player page"
+        },
+        "ja": {
+          "name": "オーディオメーター",
+          "desc": "リアルタイムのスペクトラム、波形、位相、オシロスコープ、ラウドネス（LUFS）、ウォーターフォール。デスクトップでは画面端に吸着して最前面に、スマホでは再生画面にメーターを表示"
+        }
+      }
     },
     {
       "id": "netease",
@@ -139,12 +219,22 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "1ee8f9ae999c6dd55a323a1da2ce286069f1ac66f9d2cbb9ad794298f444c3af",
+      "sha256": "5ba15410de66b7ed81fcafd51dd42af14630673eb33412b88de12e7273713f32",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
       "screenshots": [
         "screenshots/netease-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "NetEase Cloud Music",
+          "desc": "NetEase source: search, word-by-word lyrics, daily picks and personal FM"
+        },
+        "ja": {
+          "name": "NetEase Cloud Music",
+          "desc": "NetEase の音源：検索、逐語歌詞、デイリーおすすめ、パーソナル FM"
+        }
+      }
     },
     {
       "id": "now_playing_card",
@@ -156,12 +246,22 @@
       "minHost": "0.7.1",
       "permissions": "storage, overlay",
       "url": "now_playing_card.js",
-      "sha256": "7fecfc6ed60d79ed0bc6a782e2baaecffcad1522875e8be9ddd9830e1d422fca",
+      "sha256": "ceb9fd248821d31204e17aeaeaf30addd58489df3d587dbcdb1fb23230d1e697",
       "api": 4,
       "details": "用法：设置 → 桌面 →「正在播放小卡片」右边的显示 / 隐藏按钮（0.7.1 上是「开关正在播放小卡片」一行）。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮\n窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义\n不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么\n用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改",
       "screenshots": [
         "screenshots/now_playing_card-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Now Playing Card",
+          "desc": "A small always-on-top card with the current song, artist and progress that rearranges itself to fit the window; also the smallest example of a standalone layout(ctx) overlay"
+        },
+        "ja": {
+          "name": "再生中カード",
+          "desc": "再生中の曲名・アーティスト・進行状況を表示する最前面の小さなカード。ウィンドウの大きさに合わせてレイアウトが変わります。layout(ctx) 単独オーバーレイの最小サンプルでもあります"
+        }
+      }
     },
     {
       "id": "origin_motion",
@@ -173,12 +273,22 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "origin_motion.js",
-      "sha256": "b4c337e46c7c50c7027b454e5cdda4c91664af9523f59e027d4770be471a5fe4",
+      "sha256": "b276e6f9de720356b9cccd94dc7c90a7dce5b6309bff959e3dc235e1f64c2cdd",
       "api": 4,
       "details": "页面从被点击的位置展开，返回时缩回原入口\n列表点击带邻近波纹联动，多级页面继承动量方向",
       "screenshots": [
         "screenshots/origin_motion-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Origin Motion",
+          "desc": "Opens from where you tapped and shrinks back the same way"
+        },
+        "ja": {
+          "name": "原点モーション",
+          "desc": "タップした位置から開き、戻るときは同じ経路で縮みます"
+        }
+      }
     },
     {
       "id": "osu_motion",
@@ -190,12 +300,22 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "osu_motion.js",
-      "sha256": "2991014b825145c75b462b1162a4dd37f5e57b18e61b48036e2a60e10998d896",
+      "sha256": "e18e75394592019929d47afc11329eff9e6bcf55bfc327570a9a78bf93c6eb1f",
       "api": 4,
       "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调",
       "screenshots": [
         "screenshots/osu_motion-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "osu!stable Motion",
+          "desc": "Song-select style cascading entrances and side-panel slide-outs with trails"
+        },
+        "ja": {
+          "name": "osu!stable モーション",
+          "desc": "選曲画面風のカスケード登場と、残像付きのサイドパネルのスライドアウト"
+        }
+      }
     },
     {
       "id": "qq_desktop_lyric",
@@ -207,13 +327,23 @@
       "minHost": "0.7.1",
       "permissions": "storage, overlay, tray, hotkeys, player.read, player.control",
       "url": "qq_desktop_lyric.js",
-      "sha256": "28202ab0abcf72316684b21adb1068910b2306fa864dc170c542abd52b5ff239",
+      "sha256": "86ef9162bdd9c2832d0a169b35ea45372f872f640303aa90c6c185f03a97496d",
       "api": 4,
       "details": "用法：设置 → 歌词，打开「桌面歌词」，在「桌面歌词样式」里选「类 QQ 音乐样式」。窗口位置、大小、锁定和托盘开关与经典样式共用\n双行交错：偶数句固定在上行靠左、奇数句固定在下行靠右，当前句还没唱完，下一句已经在另一行等着；也可以切成单行居中\n四套配色（经典绿、冰蓝、樱粉、琥珀），或自定义未唱 / 已唱渐变和描边；字体、粗细、字号可调；有译文时可在下方显示译文\n两行同组自适应字号：长句放不下时两行一起缩小（最小 80%），再长才省略；间奏时显示倒计时圆点\n鼠标移上去显示播放控制、译文开关、歌词偏移和锁定按钮，移开后只留带描边的歌词\n全局快捷键（Windows，需要授予「全局快捷键」权限）：Ctrl+Alt+D 开关这个样式，Ctrl+Alt+L 锁定 / 解锁\n用 Plugin API v4 的 layout(ctx) 和画面节点实现，不需要修改软件本体；旧版本体上自动退回独立浮窗",
       "screenshots": [
         "screenshots/qq_desktop_lyric-1.jpg",
         "screenshots/qq_desktop_lyric-2.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "QQ-style Desktop Lyrics",
+          "desc": "QQ Music style desktop lyrics: alternating two lines, gradient sweep and fade-in on line change; shares the desktop lyric window with the classic style"
+        },
+        "ja": {
+          "name": "QQ 風デスクトップ歌詞",
+          "desc": "QQ 音楽風のデスクトップ歌詞：2 行を交互に表示、グラデーションのワイプ、行の切り替えでフェードイン。クラシックスタイルと同じデスクトップ歌詞ウィンドウを使います"
+        }
+      }
     },
     {
       "id": "qqmusic",
@@ -225,12 +355,22 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "qqmusic.js",
-      "sha256": "93a8a3d49dbdc3bbfe3be65d11cf6e757bfef2fc504d7e3fb92a420500ad8a24",
+      "sha256": "d0981ded260cbd0c93cbaf3500144e7c4c91b76e749a614b12ee2f11f2a8f1ab",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词\n私人 FM、每日推荐、推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选\n评论 / 楼中楼 / 点赞 / 发表，相似推荐\n个人主页、听歌排行与播放上报",
       "screenshots": [
         "screenshots/qqmusic-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "QQ Music",
+          "desc": "QQ Music source: search, QRC word-by-word lyrics, daily picks and personal FM"
+        },
+        "ja": {
+          "name": "QQ 音楽",
+          "desc": "QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめ、パーソナル FM"
+        }
+      }
     },
     {
       "id": "scrub",
@@ -242,12 +382,22 @@
       "minHost": "0.7.1",
       "permissions": "player.control, storage",
       "url": "scrub.js",
-      "sha256": "88ce1b951b1d3c9c360bfd7c03a60fba55aebbbfde41470a2eaf4d4591b096e1",
+      "sha256": "f48ecf95cda00e759b4bc85212bccc56eab46bdddf0c0c7faf618753ed8c93a1",
       "api": 4,
       "details": "按住「下一首」逐渐加速快进，按住「上一首」分段快退，松手恢复正常速度\n三套预设：磁带变速变调 / 原调倍速 / 极速巡航，长按触发时长可调\n关闭或删除插件即恢复纯点击切歌",
       "screenshots": [
         "screenshots/scrub-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Hold to Seek",
+          "desc": "Hold previous / next to fast-forward or rewind at variable speed"
+        },
+        "ja": {
+          "name": "長押しで早送り",
+          "desc": "前の曲 / 次の曲を長押しして、可変速で早送り・巻き戻し"
+        }
+      }
     },
     {
       "id": "soundcloud",
@@ -259,12 +409,20 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "soundcloud.js",
-      "sha256": "740b3fb290d39400a8d875adb6dc2abb407d1d0336d26613d537cbdca833aad0",
+      "sha256": "474c37121f92e7cffa9f22cbfd58a10a8732f9a5a22594e542481f7bdf8d7cf4",
       "api": 4,
       "details": "自动获取 client_id，单曲 / 专辑 / 歌单 / 艺人 / 用户搜索与联想词\nHLS 与直链音频播放，流派趋势榜单与精选歌单\n每日推荐、私人 FM、新歌、相似曲目，歌手主页与曲目评论\n内嵌网页登录或粘贴 Cookie，同步个人喜欢与歌单",
       "screenshots": [
         "screenshots/soundcloud-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "desc": "SoundCloud source: search, trending charts and likes sync"
+        },
+        "ja": {
+          "desc": "SoundCloud の音源：検索、トレンドチャート、いいねの同期"
+        }
+      }
     },
     {
       "id": "vibe_board",
@@ -276,12 +434,22 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, storage",
       "url": "vibe_board.js",
-      "sha256": "653bbdf3e4d082aa7859ceb358ba27b18021c79a25b0ceb8af78a3d086eda12d",
+      "sha256": "ecc727fcc4b3f0b110802290df965271dd42f2e4b5833b551a35b9e843fc41d9",
       "api": 4,
       "details": "实时显示当前播放的封面与曲库概况\n记录听歌心情打卡，可联动打开 3D 封面墙\n整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v4）",
       "screenshots": [
         "screenshots/vibe_board-1.jpg"
-      ]
+      ],
+      "i18n": {
+        "en": {
+          "name": "Listening Vibe Board",
+          "desc": "Declarative page plugin example: a board for your listening vibe"
+        },
+        "ja": {
+          "name": "リスニングムードボード",
+          "desc": "宣言的ページプラグインのサンプル：リスニングのムードボード"
+        }
+      }
     }
   ]
 }

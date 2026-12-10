@@ -4,6 +4,7 @@
 详情页字段：
   // @details 一段介绍（可写多行，每行一段）
   // @screenshots screenshots/xxx-1.jpg, screenshots/xxx-2.jpg（相对本仓库根目录）
+  // @name:en / @desc:ja / @details:zh-TW …（其它语言，写进 i18n）
 """
 import hashlib, json, os, re
 here = os.path.dirname(os.path.abspath(__file__))
@@ -11,15 +12,22 @@ items = []
 for f in sorted(os.listdir(here)):
     if not f.endswith('.js'):
         continue
-    meta, details = {}, []
+    meta, details, i18n = {}, [], {}
     for line in open(os.path.join(here, f), encoding='utf-8').read().splitlines()[:80]:
-        m = re.match(r'^\s*//\s*@(\w+)\s+(.*?)\s*$', line)
+        m = re.match(r'^\s*//\s*@(\w+)(?::([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?))?\s+(.*?)\s*$', line)
         if not m:
             continue
-        if m.group(1) == 'details':
-            details.append(m.group(2))
+        key, lang, val = m.group(1), m.group(2), m.group(3)
+        if lang:
+            # 多语言：@name:en / @desc:ja / @details:zh-TW（多行）→ index.json 的 i18n
+            if key not in ('name', 'desc', 'details'):
+                raise SystemExit(f'{f}: 只有 @name / @desc / @details 能带语言：@{key}:{lang}')
+            d = i18n.setdefault(lang.lower(), {})
+            d[key] = d[key] + '\n' + val if key == 'details' and key in d else d.get(key, val)
+        elif key == 'details':
+            details.append(val)
         else:
-            meta.setdefault(m.group(1), m.group(2))
+            meta.setdefault(key, val)
     if 'id' not in meta:
         continue
     meta.setdefault('type', 'source')
@@ -36,6 +44,8 @@ for f in sorted(os.listdir(here)):
             raise SystemExit(f'{f}: 展示图不存在 {s}')
     if shots:
         it['screenshots'] = shots
+    if i18n:
+        it['i18n'] = dict(sorted(i18n.items()))
     items.append(it)
 json.dump({'name': 'NEKOPLAY 官方插件', 'plugins': items}, open(os.path.join(here, 'index.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
 print(f'{len(items)} 个插件写入 index.json')

@@ -1,11 +1,15 @@
 // @id origin_motion
 // @name 源点空间动效
+// @name:en Origin Motion
+// @name:ja 原点モーション
 // @type motion
 // @version 1.1.0
 // @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 从哪点开就从哪展开，返回时原路缩回
+// @desc:en Opens from where you tapped and shrinks back the same way
+// @desc:ja タップした位置から開き、戻るときは同じ経路で縮みます
 // @details 页面从被点击的位置展开，返回时缩回原入口
 // @details 列表点击带邻近波纹联动，多级页面继承动量方向
 // @screenshots screenshots/origin_motion-1.jpg

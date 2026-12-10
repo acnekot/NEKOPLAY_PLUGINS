@@ -1,5 +1,7 @@
 // @id lyric_translate
 // @name 歌词翻译
+// @name:en Lyric Translation
+// @name:ja 歌詞翻訳
 // @type feature
 // @feature lyric-translate
 // @version 1.1.0
@@ -7,6 +9,8 @@
 // @permissions network, storage, lan, lyric
 // @author NEKOPLAY
 // @desc 外语歌词自动翻译，可接入大模型
+// @desc:en Translate foreign-language lyrics automatically; can use a large language model
+// @desc:ja 外国語の歌詞を自動で翻訳。大規模言語モデルも使えます
 // @details 没有译文的外语歌自动逐句翻译，译文显示在原句下方；先出原文，译文好了再补上
 // @details 大模型意译：Claude，或任何 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、Gemini、OpenRouter、本地 Ollama 等）
 // @details 也可用免 Key 的机器翻译（MyMemory / 谷歌）

@@ -1,11 +1,15 @@
 // @id geom_motion
 // @name 点线面几何动效
+// @name:en Point-Line-Plane Motion
+// @name:ja 点・線・面モーション
 // @type motion
 // @version 1.1.0
 // @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
 // @desc 点 → 线 → 面的几何展开动效
+// @desc:en Geometric transitions that unfold from point to line to plane
+// @desc:ja 点 → 線 → 面へと展開する幾何学的なモーション
 // @details 封面与页面从左上原点先拉成一道光束线，再向下扫成面
 // @details 切歌、收起时沿原路反向缩回成一个点
 // @details 内置实机演示台，三套预设可热切换
