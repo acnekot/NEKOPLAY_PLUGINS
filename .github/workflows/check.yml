@@ -19,3 +19,17 @@ jobs:
           node smoke-test.mjs
           python3 gen-index.py
           git diff --exit-code index.json
+
+  # 在本体的真实插件运行环境（QuickJS + 本体接口）里把每个插件装一遍：本体仓库的 PluginRepoTest
+  real-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: acnekot/NEKOPLAY, path: _host }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle, cache-dependency-path: '_host/**/*.gradle*' }
+      - name: Load every plugin into the real host runtime
+        working-directory: _host/desktop
+        env: { NEKOPLAY_PLUGINS_DIR: "${{ github.workspace }}" }
+        run: chmod +x gradlew && ./gradlew test --tests 'cc.catsuki.nekoplay.PluginRepoTest' --no-daemon

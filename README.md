@@ -49,6 +49,12 @@ python3 gen-index.py
 node smoke-test.mjs
 ```
 
+5. CI 还会拉本体仓库，把每个插件装进本体真实的插件运行环境（QuickJS + 本体接口）跑一遍：装得上、跑得起来、浮窗在播放中和空闲两种状态下都算得出合法节点树、`nk.host.has()` 探测的能力名和声明的权限名本体认得。本地跑法（本体仓库放在旁边）：
+
+```bash
+cd ../NEKOPLAY/desktop && NEKOPLAY_PLUGINS_DIR=../../NEKOPLAY_PLUGINS ./gradlew test --tests '*PluginRepoTest*'
+```
+
 ## 许可与免责声明
 
 本仓库内的插件脚本按 MIT 协议开源，与 NEKOPLAY 主程序相互独立；脚本仅用于演示 NEKOPLAY 插件接口规范，不隶属于任何第三方服务，亦不提供任何音频文件的托管或分发。
