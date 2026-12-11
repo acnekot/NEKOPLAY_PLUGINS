@@ -3,13 +3,13 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.3.2
+// @version 1.4.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
-// @desc 网易云音源：搜索、逐字歌词、日推与私人 FM
-// @desc:en NetEase source: search, word-by-word lyrics, daily picks and personal FM
-// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ、パーソナル FM
+// @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM 与心动模式
+// @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM and heartbeat mode
+// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM、ハートビートモード
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
@@ -67,6 +67,7 @@ function song(s) {
     albumId: al.id ? String(al.id) : '', vip: s.fee === 1 || s.fee === 4,
   };
 }
+const styleGroup = (o) => ({ id: o.categoryId != null ? String(o.categoryId) : '', name: o.categoryName || '', tags: (o.tagVOList || []).filter(t => t && t.tagId != null).map(t => ({ id: String(t.tagId), name: t.tagName || String(t.tagId) })) });
 const albumOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), count: o.size || 0, year: year(o.publishTime), artist: (o.artist && o.artist.name) || ((o.artists || [])[0] || {}).name || '' });
 const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl) });
 const artistOf = (o, followed) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl || o.img1v1Url), songs: o.musicSize || 0, albums: o.albumSize || 0, followed: !!followed });
@@ -207,6 +208,27 @@ nk.register({
     return l.some(t => !t.cover) ? details(l.map(t => t.id)) : l;
   },
   async historyDates() { if (!loggedIn()) throw new Error('请先登录'); return ((await api('/weapi/discovery/recommend/songs/history/recent')).data || {}).dates || []; },
+  // 风格日推：风格分几组（曲风、情绪、场景、语种…），一次只能选同一组里的几个标签；选择存在账号上
+  async dailyStyles() {
+    if (!loggedIn()) throw new Error('请先登录');
+    return (((await api('/weapi/homepage/daily/song/config/get')).data || {}).categorys || []).map(styleGroup).filter(g => g.id && g.tags.length);
+  },
+  async dailyStyleSongs() {
+    if (!loggedIn()) throw new Error('请先登录');
+    const d = (await api('/weapi/homepage/category/daily/song/list')).data || {};
+    const g = d.tags ? styleGroup(d.tags) : null;
+    return { items: (d.dailySongs || []).map(song), picked: g && g.id ? { group: g.id, tags: g.tags.map(t => t.id) } : null };
+  },
+  async setDailyStyle(group, tags) {
+    const j = await api('/weapi/homepage/daily/song/tag/save', { tags: JSON.stringify({ tagIds: (tags || []).map(Number), categoryId: Number(group) }) });
+    if (j.data && j.data.saveSuccess === false) throw new Error('网易云没有保存这个风格');
+  },
+  // 心动模式：以一首歌为起点，从歌单（通常是「我喜欢」）里挑歌，夹着相似推荐
+  async heartbeat(id, playlistId) {
+    if (!loggedIn()) throw new Error('请先登录');
+    const d = (await api('/weapi/playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 })).data || [];
+    return d.map(o => o && o.songInfo).filter(Boolean).map(song);
+  },
   async historySongs(date) { return (((await api('/weapi/discovery/recommend/songs/history/detail', { date })).data || {}).songs || []).map(song); },
   async simiSongs(id) { return details(((await api('/weapi/v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 })).songs || []).map(s => String(s.id))); },
   async simiArtists(id) { return ((await api('/weapi/discovery/simiArtist', { artistid: id })).artists || []).map(o => artistOf(o)); },
