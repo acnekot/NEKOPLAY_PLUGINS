@@ -3,7 +3,7 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.10.1
+// @version 1.11.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -11,7 +11,7 @@
 // @desc:en QQ Music source: search, QRC word-by-word lyrics, daily picks and personal FM
 // @desc:ja QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめ、パーソナル FM
 // @details 单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词
-// @details 私人 FM、每日推荐、推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选
+// @details 私人 FM（登录后走「猜你喜欢」）、每日30首、个性化推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选
 // @details 评论 / 楼中楼 / 点赞 / 发表，相似推荐
 // @details 个人主页、听歌排行与播放上报
 // @screenshots screenshots/qqmusic-1.jpg
@@ -105,6 +105,32 @@ function searchId() { return String(Math.floor(Math.random() * 20 + 1) * 1801439
 async function searchRaw(q, type, page) {
   const d = await call('music.search.SearchCgiService', 'DoSearchForQQMusicDesktop', { searchid: searchId(), query: q, search_type: type, num_per_page: 30, page_num: page || 1, highlight: 0, grp: 1 });
   return d.body || {};
+}
+
+// ---------- 个性化推荐 ----------
+// 首页推荐流（登录后按账号出）：v_shelf → v_niche → v_card；同一会话里短时间复用，日推和推荐歌单共用一份
+let feedCache = null;
+async function recFeed() {
+  const c = cred(), key = c ? String(c.id) : '';
+  if (feedCache && feedCache.key === key && Date.now() - feedCache.at < 10 * 60 * 1000) return feedCache.data;
+  const data = await call('music.recommend.RecommendFeed', 'get_recommend_feed', { direction: 0, page: 1, s_num: 0, v_cache: [], v_uniq: [] });
+  feedCache = { key, at: Date.now(), data };
+  return data;
+}
+function feedCards(d) {
+  const out = [];
+  (d.v_shelf || []).forEach(sh => (sh.v_niche || []).forEach(n => (n.v_card || []).forEach(c => { if (c) out.push(c); })));
+  return out;
+}
+// 私人 FM：第一批之后接着要；最近出过的歌不再重复给（只记最近 200 首）
+let fmStarted = false;
+function fmFresh(list) {
+  const seen = nk.store.get('fmSeen') || [];
+  const s = {}; seen.forEach(id => { s[id] = 1; });
+  const fresh = list.filter(t => t && t.id && !s[t.id]);
+  const out = fresh.length ? fresh : list;
+  nk.store.set('fmSeen', seen.concat(out.map(t => t.id)).slice(-200));
+  return out;
 }
 
 // ---------- 播放 ----------
@@ -686,6 +712,15 @@ nk.register({
     return out;
   },
   async recPlaylists() {
+    // 登录后先用个性化推荐流里的歌单卡（type 500 / subtype 0），没有再用歌单广场的通用推荐
+    if (cred()) {
+      try {
+        const own = uniq(feedCards(await recFeed()).filter(x => x.type === 500 && !x.subtype && x.id).map(x => ({
+          id: String(x.id), name: x.title || '', count: x.cnt || 0, cover: https(x.cover || ''), desc: x.subtitle || '',
+        })));
+        if (own.length) return own;
+      } catch (e) {}
+    }
     const d = await call('music.playlist.PlaylistSquare', 'GetRecommendFeed', { From: 0, Size: 30 });
     return uniq((d.List || []).map(x => {
       const b = (x.Playlist && x.Playlist.basic) || {};
@@ -738,6 +773,16 @@ nk.register({
     return (d.songlist || []).slice(0, 50).map(song);
   },
   async daily() {
+    // 登录后用自己的「每日30首」：推荐流里找这张卡，拿到当天的歌单 id 再取歌
+    if (cred()) {
+      try {
+        const card = feedCards(await recFeed()).find(x => x.subtype === 510 || /每日\s*30\s*首/.test(x.title || ''));
+        if (card && card.id) {
+          const list = await this.playlist(String(card.id));
+          if (list.length) return list.slice(0, 30);
+        }
+      } catch (e) {}
+    }
     try {
       const rec = await this.recPlaylists();
       if (rec.length) {
@@ -748,8 +793,17 @@ nk.register({
     return (await this.newSongs(0)).slice(0, 30);
   },
   async fm() {
+    // 登录后走「猜你喜欢」：按你的听歌口味出歌，第一批 firstplay=1，之后接着要下一批
+    if (cred()) {
+      try {
+        const d = await call('mb_track_radio_svr', 'get_radio_track', { id: 99, firstplay: fmStarted ? 0 : 1, num: 10 });
+        fmStarted = true;
+        const l = fmFresh((d.tracks || []).map(song));
+        if (l.length) return l;
+      } catch (e) {}
+    }
     const d = await call('pf.radiosvr', 'GetRadiosonglist', { id: 99, firstplay: 1, num: 10 });
-    return (d.track_list || []).map(song);
+    return fmFresh((d.track_list || []).map(song));
   },
   async simiSongs(mid) {
     if (!ids[mid]) await details([mid]);
@@ -1081,7 +1135,7 @@ nk.register({
     await finish({ musicid: uin, musickey: key }, type);
     return { state: 'done' };
   },
-  async logout() { nk.store.set('cred', null); },
+  async logout() { nk.store.set('cred', null); nk.store.set('fmSeen', null); feedCache = null; fmStarted = false; },
 
   /** 登录方式：网页登录（内嵌 QQ 互联页，手机和电脑同一套）、QQ 扫码、微信扫码 */
   // 扫码是主要方式；网页登录（账号密码 / 快捷登录）作为备选放最后
