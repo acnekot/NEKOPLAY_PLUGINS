@@ -3,15 +3,15 @@
 // @name:en DLNA Cast
 // @name:ja DLNA キャスト
 // @type feature
-// @version 1.1.0
+// @version 1.2.0
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, lan, lan.serve
 // @author NEKOPLAY
-// @desc 把本地歌投到局域网里的 DLNA 音箱、电视播放
-// @desc:en Play local songs on DLNA speakers and TVs on your network
-// @desc:ja ローカルの曲を LAN 内の DLNA スピーカーやテレビで再生
-// @details 曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投
+// @desc 把歌投到局域网里的 DLNA 音箱、电视播放
+// @desc:en Play songs on DLNA speakers and TVs on your network
+// @desc:ja 曲を LAN 内の DLNA スピーカーやテレビで再生
+// @details 曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投；新版电脑版 NEKOPLAY 还能投没下载的在线歌（由电脑代取音频，设备不用装音源也不用登录）
 // @details 「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口
 // @details 新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放
 // @details 投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回
@@ -20,6 +20,7 @@
 
 if (!nk.host.has || !nk.host.has('actions.track')) throw new Error('需要更新 NEKOPLAY：这个插件用到插件接口 v3');
 const CAN_CAST = nk.host.has('lan.serve');
+const CAN_ONLINE = nk.host.has('lan.serveOnline');
 const RENDERER = 'urn:schemas-upnp-org:device:MediaRenderer:1';
 const AVT = 'urn:schemas-upnp-org:service:AVTransport:';
 
@@ -80,7 +81,7 @@ function didl(s) {
     + '<upnp:artist>' + esc(s.artist) + '</upnp:artist><upnp:album>' + esc(s.album) + '</upnp:album>'
     + (s.cover && /^https?:\/\//.test(s.cover) ? '<upnp:albumArtURI>' + esc(s.cover) + '</upnp:albumArtURI>' : '')
     + '<upnp:class>object.item.audioItem.musicTrack</upnp:class>'
-    + '<res protocolInfo="' + info + '" size="' + s.size + '"' + (s.duration > 0 ? ' duration="' + hms(s.duration) + '"' : '') + '>' + esc(s.url) + '</res>'
+    + '<res protocolInfo="' + info + '"' + (s.size >= 0 ? ' size="' + s.size + '"' : '') + (s.duration > 0 ? ' duration="' + hms(s.duration) + '"' : '') + '>' + esc(s.url) + '</res>'
     + '</item></DIDL-Lite>';
 }
 
@@ -154,7 +155,8 @@ function pageTree() {
     { type: 'tag', text: 'DLNA' },
     { type: 'text', text: 'DLNA 投放', size: 28, weight: 800 },
     { type: 'text', tone: 'sub', size: 13, text: CAN_CAST
-      ? '在任意曲目的菜单里点「投放到 DLNA 设备」，设备会从这台电脑拉取歌曲播放。只能投本地歌和已下载的歌。'
+      ? '在任意曲目的菜单里点「投放到 DLNA 设备」，设备会从这台电脑拉取歌曲播放。'
+        + (CAN_ONLINE ? '本地歌、已下载的歌和在线歌都能投，在线歌由这台电脑代取音频。' : '只能投本地歌和已下载的歌。')
       : '这个版本的 NEKOPLAY 不支持投放：需要桌面版 0.7.1 或更新。' },
     { type: 'divider' },
     { type: 'text', text: '当前设备', weight: 700 },
