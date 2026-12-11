@@ -60,15 +60,15 @@
       "id": "dlna_cast",
       "name": "DLNA 投放",
       "type": "feature",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "NEKOPLAY",
       "desc": "把本地歌投到局域网里的 DLNA 音箱、电视播放",
       "minHost": "0.7.1",
       "permissions": "storage, lan, lan.serve",
       "url": "dlna_cast.js",
-      "sha256": "4ca9a95b2b2a4a2be582ad03f519dfad2b5d746276e427b826f4dee3b50ce528",
+      "sha256": "ec3c9c036a42c5a7d93e48db93937f1fbd598e5ca77e36c6752e16c95cfee50a",
       "api": 4,
-      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理",
+      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理",
       "i18n": {
         "en": {
           "name": "DLNA Cast",

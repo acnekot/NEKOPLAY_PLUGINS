@@ -3,7 +3,7 @@
 // @name:en DLNA Cast
 // @name:ja DLNA キャスト
 // @type feature
-// @version 1.0.0
+// @version 1.1.0
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, lan, lan.serve
@@ -13,6 +13,7 @@
 // @desc:ja ローカルの曲を LAN 内の DLNA スピーカーやテレビで再生
 // @details 曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投
 // @details 「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口
+// @details 新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放
 // @details 投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回
 // @details 需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可
 // @details 例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理
@@ -176,7 +177,41 @@ function pageTree() {
   return { type: 'column', gap: 12, children: kids };
 }
 
+/** 「播放设备」面板里的一行（本体 player.cast，#107）：id 用设备说明地址 */
+function panelItem(f) {
+  const d = device();
+  const c = casting();
+  const picked = !!(d && d.location === f.location);
+  const where = f.model || hostOf(f.location);
+  return { id: f.location, name: f.name, active: !!(picked && c),
+    sub: picked && c ? c.title : (picked ? '已选用 · ' + where : where) };
+}
+
 nk.registerFeature({
+  // 「播放设备」面板打开时调用：搜一遍局域网，选过的设备即使这次没搜到也列出来
+  async castDevices() {
+    if (!CAN_CAST) return [];
+    try { await scan(); } catch (e) { nk.log('搜索失败', String(e && e.message || e)); }
+    const d = device();
+    const list = (found || []).slice();
+    if (d && !list.some((f) => f.location === d.location)) list.unshift(d);
+    return list.map(panelItem);
+  },
+  // 面板里点了一台：正在往它投就停止，否则选它当投放设备
+  async onCast(e) {
+    const id = e && e.id;
+    const d = device();
+    try {
+      if (d && d.location === id && casting()) { await stopCast(true); return { ok: true, toast: '已停止投放' }; }
+      const f = (found || []).find((x) => x.location === id) || (d && d.location === id ? d : null);
+      if (!f) return { ok: false, message: '设备列表已经变了，请重新打开' };
+      await stopCast(true);
+      nk.store.set('device', f);
+      return { ok: true, toast: '投放设备：' + f.name + '。在曲目菜单里点「投放到 DLNA 设备」' };
+    } catch (err) {
+      return { ok: false, message: String(err && err.message || err) };
+    }
+  },
   actions: [
     { id: 'cast', title: '投放到 DLNA 设备' },
     { id: 'stop', title: '停止 DLNA 投放' },
