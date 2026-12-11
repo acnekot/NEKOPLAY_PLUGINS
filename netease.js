@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.4.0
+// @version 1.4.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -223,11 +223,18 @@ nk.register({
     const j = await api('/weapi/homepage/daily/song/tag/save', { tags: JSON.stringify({ tagIds: (tags || []).map(Number), categoryId: Number(group) }) });
     if (j.data && j.data.saveSuccess === false) throw new Error('网易云没有保存这个风格');
   },
-  // 心动模式：以一首歌为起点，从歌单（通常是「我喜欢」）里挑歌，夹着相似推荐
+  // 心动模式：以一首歌为起点，从歌单（通常是「我喜欢」）里挑歌，夹着相似推荐。
+  // 推荐进来的曲目带 rec: true（本体在队列里标「荐」）：接口每项的 recommended 为 true 的就是；
+  // 接口没给这个字段时，退回按歌单比对，不在歌单里的算推荐
   async heartbeat(id, playlistId) {
     if (!loggedIn()) throw new Error('请先登录');
-    const d = (await api('/weapi/playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 })).data || [];
-    return d.map(o => o && o.songInfo).filter(Boolean).map(song);
+    const d = ((await api('/weapi/playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 })).data || []).filter(o => o && o.songInfo);
+    let isRec = (o) => o.recommended === true;
+    if (d.length && !d.some(o => typeof o.recommended === 'boolean')) {
+      const ids = new Set(((((await api('/weapi/v6/playlist/detail', { id: playlistId, n: 0, s: 0 })).playlist || {}).trackIds) || []).map(x => String(x.id)));
+      isRec = (o) => ids.size > 0 && String(o.songInfo.id) !== String(id) && !ids.has(String(o.songInfo.id));
+    }
+    return d.map(o => isRec(o) ? Object.assign(song(o.songInfo), { rec: true }) : song(o.songInfo));
   },
   async historySongs(date) { return (((await api('/weapi/discovery/recommend/songs/history/detail', { date })).data || {}).songs || []).map(song); },
   async simiSongs(id) { return details(((await api('/weapi/v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 })).songs || []).map(s => String(s.id))); },
