@@ -3,10 +3,10 @@
 // @name:en DLNA Cast
 // @name:ja DLNA キャスト
 // @type feature
-// @version 1.2.0
+// @version 1.3.0
 // @api 4
 // @minHost 0.7.1
-// @permissions storage, lan, lan.serve
+// @permissions storage, lan, lan.serve, player.remote
 // @author NEKOPLAY
 // @desc 把歌投到局域网里的 DLNA 音箱、电视播放
 // @desc:en Play songs on DLNA speakers and TVs on your network
@@ -15,12 +15,17 @@
 // @details 「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口
 // @details 新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放
 // @details 投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回
+// @details 新版电脑版 NEKOPLAY 投放后播放页和播放条跟着设备走：进度条、时间和歌词高亮按设备实际播放位置走，在设备上暂停、继续、跳转也会同步；设备支持跳转时在 NEKOPLAY 拖进度条能控制设备。设备报不出进度时显示 --:--，不拿估算值冒充；设备停止、断开或换放别的内容时提示投放已结束
 // @details 需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可
 // @details 例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理
 
 if (!nk.host.has || !nk.host.has('actions.track')) throw new Error('需要更新 NEKOPLAY：这个插件用到插件接口 v3');
 const CAN_CAST = nk.host.has('lan.serve');
 const CAN_ONLINE = nk.host.has('lan.serveOnline');
+// 本体 0.8.4+（#143）：把投放发布成一个跟着设备走的远端会话
+const CAN_SYNC = nk.host.has('player.remote@3');
+/** 同步时多久问一次设备 */
+const POLL_MS = 1000;
 const RENDERER = 'urn:schemas-upnp-org:device:MediaRenderer:1';
 const AVT = 'urn:schemas-upnp-org:service:AVTransport:';
 
@@ -42,6 +47,16 @@ function hms(ms) {
   const s = Math.max(0, Math.floor((ms || 0) / 1000));
   return Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0') + '.000';
 }
+
+/** H:MM:SS[.fff] → 毫秒；NOT_IMPLEMENTED、空串之类拿不到的返回 null */
+function parseTime(t) {
+  const m = /^\s*(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d+))?\s*$/.exec(String(t || ''));
+  if (!m) return null;
+  const frac = m[4] ? Number(('0.' + m[4])) : 0;
+  return ((+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + frac) * 1000 | 0;
+}
+/** 毫秒 → H:MM:SS（Seek 的 REL_TIME） */
+function hmsSeek(ms) { return hms(ms).replace(/\.000$/, ''); }
 
 /** 读设备说明：名字和 AVTransport 的控制地址；不是播放设备时抛错 */
 async function describe(location) {
@@ -123,10 +138,110 @@ async function scan() {
 async function stopCast(quiet) {
   const c = casting();
   const d = device();
+  await endSync('已停止投放');
   nk.store.set('casting', null);
   nk.lan.stop();
   if (c && d) { try { await soap(d, 'Stop', {}); } catch (e) { if (!quiet) throw e; } }
   return c;
+}
+
+// ---------- 跟着设备同步（#143） ----------
+// 投放后把设备发布成本体的远端会话：播放页、播放条、进度条、歌词都跟着设备报的位置走，
+// 在 NEKOPLAY 里点播放 / 暂停 / 拖进度经 onRemoteCommand 转给设备。
+let sync = null; // { sid, dev, s, timer, busy, fails, state, pos, known, sawPlay, zeroSince, startedAt, seekable }
+
+/** 设备说的状态 + 位置 → 会话快照 */
+function snapOf(x) {
+  const s = x.s;
+  const dur = x.dur > 0 ? x.dur : (s.duration || 0);
+  return { track: { served: s.url, title: s.title, artist: s.artist, album: s.album, duration: dur, cover: s.cover },
+    playing: x.state === 'PLAYING', loading: x.state === 'TRANSITIONING' || !x.sawPlay,
+    position: x.known ? Math.max(0, x.pos) : 0, duration: dur, positionKnown: !!x.known };
+}
+
+async function startSync(d, s) {
+  if (!CAN_SYNC) return;
+  await endSync(null);
+  // 设备说了自己能做哪些操作：明确不带 Seek 的就不让拖；问不到的先当能拖，拖失败时提示
+  let seekable = true;
+  try {
+    const acts = tag(await soap(d, 'GetCurrentTransportActions', {}), 'Actions');
+    if (acts) seekable = /(^|,)\s*Seek\s*(,|$)/i.test(acts) || /seek/i.test(acts);
+  } catch (e) { /* 不少设备不实现这个动作 */ }
+  const x = { sid: null, dev: d, s, timer: null, busy: false, fails: 0, state: 'TRANSITIONING', pos: 0, dur: 0, known: false,
+    sawPlay: false, zeroSince: 0, startedAt: Date.now(), seekable };
+  try {
+    x.sid = await nk.player.session.registerProvider({ name: d.name, platform: 'dlna', cast: true,
+      ops: ['play', 'pause', 'toggle'].concat(seekable ? ['seek'] : []),
+      actions: [{ id: 'stop', label: '停止投放' }], snapshot: snapOf(x) });
+  } catch (e) {
+    // 没给「远端播放会话」权限：照旧投放，只是界面不跟着设备走
+    nk.log('不同步进度', String(e && e.message || e));
+    return;
+  }
+  sync = x;
+  x.timer = setInterval(() => { poll(x); }, POLL_MS);
+  poll(x);
+}
+
+/** 结束同步；msg 为 null 时不提示（换歌时接着投下一首） */
+async function endSync(msg) {
+  const x = sync;
+  if (!x) return;
+  sync = null;
+  if (x.timer) clearInterval(x.timer);
+  try { await nk.player.session.unregister(x.sid, { message: msg || '' }); } catch (e) { /* 插件被停用时本体已经撤掉了 */ }
+}
+
+/** 设备自己停了、断了或换放别的：收回地址，界面说明原因 */
+async function deviceEnded(x, msg) {
+  if (sync !== x) return;
+  await endSync(msg);
+  if (casting() && casting().url === x.s.url) { nk.store.set('casting', null); nk.lan.stop(); }
+}
+
+/** 问一次设备的状态和位置 */
+async function poll(x) {
+  if (sync !== x || x.busy) return;
+  x.busy = true;
+  try {
+    const ti = await soap(x.dev, 'GetTransportInfo', {});
+    const state = tag(ti, 'CurrentTransportState').toUpperCase();
+    let pi = '';
+    try { pi = await soap(x.dev, 'GetPositionInfo', {}); } catch (e) { pi = ''; }
+    if (sync !== x) return;
+    const wasDown = x.fails >= 3;
+    x.fails = 0;
+    // 设备换放别的内容了（别的 App 投了歌、在音箱上点了别的）：不再跟着它
+    const uri = tag(pi, 'TrackURI');
+    if (uri && uri !== x.s.url && uri.indexOf(x.s.url) < 0 && x.sawPlay) { await deviceEnded(x, '设备已经在放别的内容'); return; }
+    if (state === 'PLAYING') x.sawPlay = true;
+    if (state === 'STOPPED' || state === 'NO_MEDIA_PRESENT') {
+      if (x.sawPlay) {
+        const nearEnd = x.known && x.dur > 0 && x.dur - x.pos < 5000;
+        await deviceEnded(x, nearEnd ? '这首歌在设备上放完了' : '设备停止了播放');
+        return;
+      }
+      if (Date.now() - x.startedAt > 20000) { await deviceEnded(x, '设备没有开始播放'); return; }
+    }
+    const rel = pi ? parseTime(tag(pi, 'RelTime')) : null;
+    const dur = pi ? parseTime(tag(pi, 'TrackDuration')) : null;
+    if (dur && dur > 0) x.dur = dur;
+    // 位置一直停在 0 却说在播放：多半是设备不报进度，别把 0 当真
+    if (rel === 0 && state === 'PLAYING') { if (!x.zeroSince) x.zeroSince = Date.now(); } else x.zeroSince = 0;
+    x.known = rel != null && !(x.zeroSince && Date.now() - x.zeroSince > 5000);
+    if (rel != null) x.pos = rel;
+    x.state = state || x.state;
+    const o = { snapshot: snapOf(x) };
+    if (wasDown) { o.connected = true; o.error = ''; }
+    await nk.player.session.update(x.sid, o);
+  } catch (e) {
+    if (sync !== x) return;
+    x.fails++;
+    // 连着 3 次问不到：显示已断开，不再往前推进度；半分钟还连不上就结束同步
+    if (x.fails === 3) { try { await nk.player.session.update(x.sid, { connected: false, error: '设备没有回应' }); } catch (_) {} }
+    if (x.fails >= 30) await deviceEnded(x, '和设备的连接断了');
+  } finally { x.busy = false; }
 }
 
 async function cast(track) {
@@ -134,6 +249,7 @@ async function cast(track) {
   const d = device();
   if (!d) return { toast: '先选一个投放设备', open: 'plugin:dlna_cast' };
   if (!track || !track.id) return { toast: '这首歌不能投放' };
+  await endSync(null);
   nk.lan.stop();
   const s = nk.lan.serve(track, { peer: hostOf(d.control) });
   try { await soap(d, 'Stop', {}); } catch (e) { /* 设备空闲时有的会报错，不影响 */ }
@@ -145,6 +261,7 @@ async function cast(track) {
     throw e;
   }
   nk.store.set('casting', { id: s.id, title: s.title, artist: s.artist, url: s.url, at: Date.now() });
+  await startSync(d, s);
   return { toast: '已投放到「' + d.name + '」：' + s.title };
 }
 
@@ -212,6 +329,25 @@ nk.registerFeature({
       return { ok: true, toast: '投放设备：' + f.name + '。在曲目菜单里点「投放到 DLNA 设备」' };
     } catch (err) {
       return { ok: false, message: String(err && err.message || err) };
+    }
+  },
+  // 用户在播放页、播放条上操作投放会话（#143）
+  async onRemoteCommand(cmd) {
+    const x = sync;
+    if (!x || !cmd || cmd.session !== x.sid) return { ok: false, message: '投放已经结束' };
+    try {
+      const op = cmd.op;
+      if (op === 'action' && cmd.id === 'stop') { await stopCast(true); return { ok: true }; }
+      if (op === 'play' || (op === 'toggle' && x.state !== 'PLAYING')) await soap(x.dev, 'Play', { Speed: '1' });
+      else if (op === 'pause' || op === 'toggle') await soap(x.dev, 'Pause', {});
+      else if (op === 'seek') {
+        try { await soap(x.dev, 'Seek', { Unit: 'REL_TIME', Target: hmsSeek(cmd.position || 0) }); } catch (e) { return { ok: false, message: '这台设备不支持跳转进度' }; }
+      } else return { ok: false, message: '投放时不支持这个操作' };
+      // 马上再问一次，界面不用等下一轮
+      setTimeout(() => { poll(x); }, 300);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, message: String(e && e.message || e) };
     }
   },
   actions: [
