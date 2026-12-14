@@ -11,7 +11,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "bilibili.js",
-      "sha256": "0dde86b464287177aedcfa851b5f23cdc6b2948150335aad078e1c304a3c7047",
+      "sha256": "fa7d2f1ad029ee427fb5be0f93396e84250d370770dc8b1e161524bdb9b63731",
       "api": 4,
       "details": "搜索视频、UP 主和用户，分 P 与 UP 主合集按专辑展示\nDASH 音频流，支持 Hi-Res / FLAC 无损\n每日推荐、随机电台、相似推荐与新歌榜单\nCC 字幕自动转成歌词，视频评论区（热门 / 最新 / 楼中楼 / 点赞 / 回复）\n扫码登录后同步收藏夹和稍后再看，支持点赞、关注、收藏夹管理",
       "screenshots": [
@@ -38,7 +38,7 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, sensor.tilt, ui.sidebar, storage",
       "url": "coverflow.js",
-      "sha256": "ce0eca52bba389f55a70e48faa4e220135d74c1b99fe3610fe3e6ef59b83b946",
+      "sha256": "1a4cfb67bfbfd7bad159b246dcd7217f17de849909c7a3da931e4999c376b1ab",
       "api": 4,
       "details": "透明 CD 塑料壳与亚克力厚边，3D 旋身翻盖放大\n桌面端一键收起侧栏全屏浏览；手机竖屏直接进专辑，横屏自动展开封面墙\n支持重力感应视差（手机），参数与预设可在插件里热调",
       "screenshots": [
@@ -60,15 +60,15 @@
       "id": "dlna_cast",
       "name": "DLNA 投放",
       "type": "feature",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "author": "NEKOPLAY",
       "desc": "把歌投到局域网里的 DLNA 音箱、电视播放",
       "minHost": "0.7.1",
       "permissions": "storage, lan, lan.serve, player.remote",
       "url": "dlna_cast.js",
-      "sha256": "d3f93b0157b9b667a1d134a861f2e08107f706f7b5e4378a782bbd5aa8e9fc2d",
+      "sha256": "e5393066982585e961a8a7aea7de729d97bdabb277abc47aebf4031793e7d7bf",
       "api": 4,
-      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投；新版电脑版 NEKOPLAY 还能投没下载的在线歌（由电脑代取音频，设备不用装音源也不用登录）\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n新版电脑版 NEKOPLAY 投放后播放页和播放条跟着设备走：进度条、时间和歌词高亮按设备实际播放位置走，在设备上暂停、继续、跳转也会同步；设备支持跳转时在 NEKOPLAY 拖进度条能控制设备。设备报不出进度时显示 --:--，不拿估算值冒充；设备停止、断开或换放别的内容时提示投放已结束\n投放前先问设备收哪些格式；设备不收这首的格式（比如只收 MP3 的音箱遇到 FLAC）时，新版 NEKOPLAY 先在电脑上转成设备收的 MP3 / WAV 再投，转码要几秒\n投放中在列表里点歌、点上一首 / 下一首，新版 NEKOPLAY 会把那首投到设备上；一首放完自动投下一首\n设备一直没来电脑取歌时会说清楚：多半是电脑防火墙挡住了，或者电脑和设备不在同一个网络\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理",
+      "details": "曲目菜单（列表里长按、播放页「更多」）多出「投放到 DLNA 设备」和「停止 DLNA 投放」，本地歌和已下载的歌都能投；新版电脑版 NEKOPLAY 还能投没下载的在线歌（由电脑代取音频，设备不用装音源也不用登录）\n「设置 → 播放」里点「选择设备」：搜索局域网里的 DLNA 播放设备，或者手动填设备说明地址（如 http://192.168.1.8:8200/description.xml）或 IP:端口\n新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放\n投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回\n新版电脑版 NEKOPLAY 投放后播放页和播放条跟着设备走：进度条、时间和歌词高亮按设备实际播放位置走，在设备上暂停、继续、跳转也会同步；设备支持跳转时在 NEKOPLAY 拖进度条能控制设备。设备报不出进度时显示 --:--，不拿估算值冒充；设备停止、断开或换放别的内容时提示投放已结束\n投放前先问设备收哪些格式；设备不收这首的格式（比如只收 MP3 的音箱遇到 FLAC）时，新版 NEKOPLAY 先在电脑上转成设备收的 MP3 / WAV 再投，转码要几秒\n投放中在列表里点歌、点上一首 / 下一首，新版 NEKOPLAY 会把那首投到设备上；一首放完自动投下一首\n在线歌在音响支持原格式且无需自定义请求头时优先直链投放（音响不支持 HTTPS 时自动尝试同 CDN 的 HTTP 版本），不可用或需转码时回退到本地服务\n设备 15 秒内没来电脑取歌时会明确提示「音响没有连上本机」，方便区分是本地网络 / 防火墙拦截还是格式不支持\n需要桌面版 NEKOPLAY（Windows / macOS / Linux）；macOS 首次投放请允许「系统设置 > 隐私与安全性 > 本地网络 / 防火墙」，Windows 允许「专用网络」即可\n例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理",
       "i18n": {
         "en": {
           "name": "DLNA Cast",
@@ -90,7 +90,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "geom_motion.js",
-      "sha256": "fe11aa459ae4cdfdb07ee524fc5b7f79cca8912eb2188041d18c7a0eb09357d6",
+      "sha256": "125badf6ab00a5854bf0bea26ef1379bc218f0073212fc4370518c3d1a7a5f67",
       "api": 4,
       "details": "封面与页面从左上原点先拉成一道光束线，再向下扫成面\n切歌、收起时沿原路反向缩回成一个点\n内置实机演示台，三套预设可热切换",
       "screenshots": [
@@ -117,7 +117,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "kugou.js",
-      "sha256": "9aafb9d61f964bafeacac9fc191f263d9168c6987e794bc2751524fa6c69829a",
+      "sha256": "8c0585e84dd0aa03cf6395fcdfa0c98a8b31ee11b53d8edd0d6da5bfe68754bc",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，热搜与联想词\n歌单广场、排行榜、新碟新歌、每日推荐、私人 FM\n评论区与楼中楼、相似歌曲、歌手专辑与 MV、云盘\n歌单管理、喜欢与关注，个人主页与听歌排行，曲库一键签到",
       "screenshots": [
@@ -144,7 +144,7 @@
       "minHost": "0.7.1",
       "permissions": "storage, player.control",
       "url": "later.js",
-      "sha256": "7350e672bd9770bc8c25ce3b4c5fb0f913075429aedf43139dc30df94b95f393",
+      "sha256": "546d835b8fdc791a658bc6a25252fc6c523bd4876508025d988e9bb95a6e21e7",
       "api": 4,
       "details": "任意曲目的菜单（列表里长按、播放页「更多」）多出「稍后再听」，点一下就收进清单\n侧栏（手机在曲库页）有「稍后再听」入口：点一首从这首开始播，或者全部播放、随机播放\n可选「听完自动移出」：清单里的歌播完一首就从清单删掉一首\n只用插件接口 v4 实现（入口、菜单动作、设置挂载、曲目列表、切歌监听），不需要更新本体",
       "i18n": {
@@ -168,7 +168,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage, lan, lyric",
       "url": "lyric_translate.js",
-      "sha256": "f30634ec1e326a74746020a38097d62ebc6a1b9bc63ac589b1197dac7ffb5708",
+      "sha256": "2b78c6b3fe451187de2f578a06432b15204dee297d388e7db0b17a7f03114e9b",
       "api": 4,
       "details": "没有译文的外语歌自动逐句翻译，译文显示在原句下方；先出原文，译文好了再补上\n大模型意译：Claude，或任何 OpenAI 兼容接口（DeepSeek、通义千问、Kimi、智谱、Gemini、OpenRouter、本地 Ollama 等）\n也可用免 Key 的机器翻译（MyMemory / 谷歌）\n自动跳过和目标语言相同的歌与作词作曲信息行；同一首歌只翻一次，译文缓存在本地\nAPI Key 只保存在本机，只发给你选的翻译服务",
       "screenshots": [
@@ -195,7 +195,7 @@
       "desc": "实时频谱、波形、相位、示波器、响度（LUFS）与瀑布频谱；桌面吸附屏幕边缘置顶，手机在播放页显示仪表带",
       "minHost": "0.7.1",
       "url": "meters.js",
-      "sha256": "e2cab21f0b6f4fd8bcc0c3464c3070356eb998417cc998825d7ec31494a49c3b",
+      "sha256": "9496e3391c9ba1729b74911f0bd149dc8b28a7a27204ab8e764303142799afcf",
       "api": 4,
       "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU",
       "i18n": {
@@ -219,7 +219,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "e3b9b73ad109976f11e92323374bed099c2dd9f0ef1e7bfbb069f7bf9978be69",
+      "sha256": "2c28fc25b0456ad7f5913fa53d4d2512c4f241314faa06a45d31348657a815eb",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
       "screenshots": [
@@ -246,7 +246,7 @@
       "minHost": "0.7.1",
       "permissions": "storage, overlay",
       "url": "now_playing_card.js",
-      "sha256": "ceb9fd248821d31204e17aeaeaf30addd58489df3d587dbcdb1fb23230d1e697",
+      "sha256": "818209f9f60396f82681866b29398353bce20e34a0ee500f675722d3f368f57f",
       "api": 4,
       "details": "用法：设置 → 桌面 →「正在播放小卡片」右边的显示 / 隐藏按钮（0.7.1 上是「开关正在播放小卡片」一行）。解锁时可以拖动、八向缩放，鼠标移上去出现切歌按钮\n窗口宽时横排（色条 + 歌名歌手 + 进度和按钮），窄时竖排；卡片和纯文字两种外观，强调色可跟随主题或自定义\n不需要「读取播放状态」权限：歌名、歌手、进度都写成绑定，由本体直接绘制，插件脚本拿不到你在听什么\n用 Plugin API v4 的 layout(ctx)、主题变量、实时值和设置项条件（when）实现，代码不到 150 行，可以当模板改",
       "screenshots": [
@@ -273,7 +273,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "origin_motion.js",
-      "sha256": "b276e6f9de720356b9cccd94dc7c90a7dce5b6309bff959e3dc235e1f64c2cdd",
+      "sha256": "77e41ef1c9e7f931fb4c3612c6e5546ac8fd416fd0d9efe7ae9139e8716baafb",
       "api": 4,
       "details": "页面从被点击的位置展开，返回时缩回原入口\n列表点击带邻近波纹联动，多级页面继承动量方向",
       "screenshots": [
@@ -300,7 +300,7 @@
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "osu_motion.js",
-      "sha256": "e18e75394592019929d47afc11329eff9e6bcf55bfc327570a9a78bf93c6eb1f",
+      "sha256": "7f3e650e64b94f580151e7283a4ae097407cdd091761da2055f9b247cd6bb29a",
       "api": 4,
       "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调",
       "screenshots": [
@@ -327,7 +327,7 @@
       "minHost": "0.7.1",
       "permissions": "storage, overlay, tray, hotkeys, player.read, player.control",
       "url": "qq_desktop_lyric.js",
-      "sha256": "86ef9162bdd9c2832d0a169b35ea45372f872f640303aa90c6c185f03a97496d",
+      "sha256": "971930c0f154e17c263e26c6930ccfd0b92a74db05d11b325b2d021345a43339",
       "api": 4,
       "details": "用法：设置 → 歌词，打开「桌面歌词」，在「桌面歌词样式」里选「类 QQ 音乐样式」。窗口位置、大小、锁定和托盘开关与经典样式共用\n双行交错：偶数句固定在上行靠左、奇数句固定在下行靠右，当前句还没唱完，下一句已经在另一行等着；也可以切成单行居中\n四套配色（经典绿、冰蓝、樱粉、琥珀），或自定义未唱 / 已唱渐变和描边；字体、粗细、字号可调；有译文时可在下方显示译文\n两行同组自适应字号：长句放不下时两行一起缩小（最小 80%），再长才省略；间奏时显示倒计时圆点\n鼠标移上去显示播放控制、译文开关、歌词偏移和锁定按钮，移开后只留带描边的歌词\n全局快捷键（Windows，需要授予「全局快捷键」权限）：Ctrl+Alt+D 开关这个样式，Ctrl+Alt+L 锁定 / 解锁\n用 Plugin API v4 的 layout(ctx) 和画面节点实现，不需要修改软件本体；旧版本体上自动退回独立浮窗",
       "screenshots": [
@@ -355,7 +355,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "qqmusic.js",
-      "sha256": "3af14342cab52b5614a3b45fb7dcf7b39634e81060e0e430edc0abd568bcdebd",
+      "sha256": "996e702fa36e2212a4d59ceff85152baa07e88731a9b518962259993e653d124",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词\n私人 FM（登录后走「猜你喜欢」）、每日30首、个性化推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选\n评论 / 楼中楼 / 点赞 / 发表，相似推荐\n个人主页、听歌排行与播放上报",
       "screenshots": [
@@ -382,7 +382,7 @@
       "minHost": "0.7.1",
       "permissions": "player.control, storage",
       "url": "scrub.js",
-      "sha256": "f48ecf95cda00e759b4bc85212bccc56eab46bdddf0c0c7faf618753ed8c93a1",
+      "sha256": "18ab65e75130ff3b924a1e08b7e970e5c80b0c3f14f4ab69f6700cd1485fbab7",
       "api": 4,
       "details": "按住「下一首」逐渐加速快进，按住「上一首」分段快退，松手恢复正常速度\n三套预设：磁带变速变调 / 原调倍速 / 极速巡航，长按触发时长可调\n关闭或删除插件即恢复纯点击切歌",
       "screenshots": [
@@ -409,7 +409,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "soundcloud.js",
-      "sha256": "474c37121f92e7cffa9f22cbfd58a10a8732f9a5a22594e542481f7bdf8d7cf4",
+      "sha256": "9d9fc6347a1d31c61795abcb5e77238488ef01ebe21c02f3cfdced11e01b095c",
       "api": 4,
       "details": "自动获取 client_id，单曲 / 专辑 / 歌单 / 艺人 / 用户搜索与联想词\nHLS 与直链音频播放，流派趋势榜单与精选歌单\n每日推荐、私人 FM、新歌、相似曲目，歌手主页与曲目评论\n内嵌网页登录或粘贴 Cookie，同步个人喜欢与歌单",
       "screenshots": [
@@ -434,7 +434,7 @@
       "minHost": "0.7.1",
       "permissions": "library.read, player.control, storage",
       "url": "vibe_board.js",
-      "sha256": "ecc727fcc4b3f0b110802290df965271dd42f2e4b5833b551a35b9e843fc41d9",
+      "sha256": "d3971f622d17765bb58305c9228d00402704da63426896c4548d096db04ce38a",
       "api": 4,
       "details": "实时显示当前播放的封面与曲库概况\n记录听歌心情打卡，可联动打开 3D 封面墙\n整个页面由插件 JS 生成、原生界面渲染，改脚本即可热更新（Plugin API v4）",
       "screenshots": [
