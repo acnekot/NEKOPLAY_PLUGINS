@@ -3,7 +3,7 @@
 // @name:en DLNA Cast
 // @name:ja DLNA キャスト
 // @type feature
-// @version 1.4.0
+// @version 1.4.1
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, lan, lan.serve, player.remote
@@ -18,8 +18,9 @@
 // @details 新版电脑版 NEKOPLAY 投放后播放页和播放条跟着设备走：进度条、时间和歌词高亮按设备实际播放位置走，在设备上暂停、继续、跳转也会同步；设备支持跳转时在 NEKOPLAY 拖进度条能控制设备。设备报不出进度时显示 --:--，不拿估算值冒充；设备停止、断开或换放别的内容时提示投放已结束
 // @details 投放前先问设备收哪些格式；设备不收这首的格式（比如只收 MP3 的音箱遇到 FLAC）时，新版 NEKOPLAY 先在电脑上转成设备收的 MP3 / WAV 再投，转码要几秒
 // @details 投放中在列表里点歌、点上一首 / 下一首，新版 NEKOPLAY 会把那首投到设备上；一首放完自动投下一首
-// @details 设备一直没来电脑取歌时会说清楚：多半是电脑防火墙挡住了，或者电脑和设备不在同一个网络
-// @details 需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可
+// @details 在线歌在音响支持原格式且无需自定义请求头时优先直链投放（音响不支持 HTTPS 时自动尝试同 CDN 的 HTTP 版本），不可用或需转码时回退到本地服务
+// @details 设备 15 秒内没来电脑取歌时会明确提示「音响没有连上本机」，方便区分是本地网络 / 防火墙拦截还是格式不支持
+// @details 需要桌面版 NEKOPLAY（Windows / macOS / Linux）；macOS 首次投放请允许「系统设置 > 隐私与安全性 > 本地网络 / 防火墙」，Windows 允许「专用网络」即可
 // @details 例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理
 
 if (!nk.host.has || !nk.host.has('actions.track')) throw new Error('需要更新 NEKOPLAY：这个插件用到插件接口 v3');
@@ -99,12 +100,19 @@ async function call(svc, action, args, instance) {
   return r.body || '';
 }
 
-/** 设备显示用的元数据（DIDL-Lite） */
+/** 设备显示用的元数据（DIDL-Lite）：protocolInfo 按实际发出的协议与格式填写 */
 function didl(s) {
-  // 只认 MP3 的音箱常常要看到 DLNA.ORG_PN=MP3 才肯放；转码出来的 L16 是 LPCM
-  const m = String(s.mime || '').split(';')[0].trim().toLowerCase();
-  const pn = m === 'audio/mpeg' ? 'DLNA.ORG_PN=MP3;' : m === 'audio/l16' ? 'DLNA.ORG_PN=LPCM;' : '';
-  const info = 'http-get:*:' + s.mime + ':' + pn + 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
+  const proto = /^https:\/\//i.test(String(s.url || '')) ? 'https-get' : 'http-get';
+  const mime = String(s.mime || 'audio/mpeg').trim();
+  const m = mime.split(';')[0].trim().toLowerCase();
+  const extra = s.direct || m === 'audio/flac'
+    ? '*'
+    : m === 'audio/mpeg'
+      ? 'DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000'
+      : m === 'audio/l16'
+        ? 'DLNA.ORG_PN=LPCM;DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000'
+        : '*';
+  const info = proto + ':*:' + mime + ':' + extra;
   return '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
     + '<item id="nekoplay" parentID="-1" restricted="1">'
     + '<dc:title>' + esc(s.title) + '</dc:title><dc:creator>' + esc(s.artist) + '</dc:creator>'
@@ -163,6 +171,7 @@ async function stopCast(quiet) {
 
 // ---------- 设备收哪些格式 ----------
 const sinks = {}; // 设备说明地址 → 收的类型（GetProtocolInfo 的 Sink 第三段）；问不到是 null
+const sinkHttps = {}; // 设备说明地址 → 是否声明支持 https-get
 
 /** 老版本存下的设备没有 ConnectionManager 地址：重新读一次设备说明补上 */
 async function withCm(d) {
@@ -177,14 +186,18 @@ async function withCm(d) {
 async function sinkOf(d) {
   if (Object.prototype.hasOwnProperty.call(sinks, d.location)) return sinks[d.location];
   let l = null;
+  let https = false;
   if (d.cm) {
     try {
       const sink = tag(await call(d.cm, 'GetProtocolInfo', {}, false), 'Sink');
-      l = sink.split(',').map((p) => (p.trim().split(':')[2] || '').trim()).filter(Boolean);
+      const parts = sink.split(',').map((p) => p.trim()).filter(Boolean);
+      https = parts.some((p) => /^https-get:/i.test(p));
+      l = parts.map((p) => (p.split(':')[2] || '').trim()).filter(Boolean);
       if (!l.length) l = null;
     } catch (e) { nk.log('问不到设备收的格式', String(e && e.message || e)); }
   }
   sinks[d.location] = l;
+  sinkHttps[d.location] = https;
   return l;
 }
 
@@ -287,12 +300,13 @@ async function deviceEnded(x, msg) {
   if (casting() && casting().url === x.s.url) { nk.store.set('casting', null); nk.lan.stop(); }
 }
 
-/** 设备有没有来这台电脑取过歌（本体 lan.serve@2）；问不到返回 null */
+/** 设备有没有来这台电脑取过歌（本体 lan.serve@2）；直链投放或问不到返回 null */
 function fetched(x) {
+  if (x.s && x.s.direct) return null;
   if (!CAN_V2 || !nk.lan.stats) return null;
   try { const st = nk.lan.stats(x.s.url); return st ? st.hits > 0 : null; } catch (e) { return null; }
 }
-const NO_FETCH = '设备一直没来这台电脑取歌：多半是电脑防火墙挡住了 NEKOPLAY 接收连接，或者电脑和设备不在同一个网络';
+const NO_FETCH = '音响没有连上本机（15 秒内未收到拉流请求）：如使用 macOS，请检查「系统设置 > 隐私与安全性 > 本地网络」和「防火墙」是否允许 NEKOPLAY；或确认电脑与音响在同一局域网';
 
 /** 问一次设备的状态和位置 */
 async function poll(x) {
@@ -324,7 +338,7 @@ async function poll(x) {
         return;
       }
       if (waited > 20000) {
-        await deviceEnded(x, got === false ? NO_FETCH : x.hitsSeen ? '设备取了歌但没有开始播放，可能不支持这种格式' : '设备没有开始播放');
+        await deviceEnded(x, got === false ? NO_FETCH : x.hitsSeen ? '音响已连上本机并拉取音频，但没有开始播放，可能是音响不支持当前音频格式' : '设备没有开始播放');
         return;
       }
     }
@@ -403,16 +417,20 @@ async function cast(track, fromQueue) {
       try { nk.ui.toast('正在准备投放到「' + d.name + '」…'); } catch (e) { /* 老本体没有 */ }
     }
     nk.lan.stop();
-    const s = nk.lan.serve(track, Object.assign({ peer: hostOf(d.control) }, sink ? { accept: sink } : {}));
+    const serveOpts = Object.assign(
+      { peer: hostOf(d.control), direct: true, https: !!sinkHttps[d.location] },
+      sink ? { accept: sink } : {},
+    );
+    const s = nk.lan.serve(track, serveOpts);
     try { await soap(d, 'Stop', {}); } catch (e) { /* 设备空闲时有的会报错，不影响 */ }
     try {
       await soap(d, 'SetAVTransportURI', { CurrentURI: s.url, CurrentURIMetaData: didl(s) });
       await soap(d, 'Play', { Speed: '1' });
     } catch (e) {
-      nk.lan.stop(s.url);
+      if (!s.direct) nk.lan.stop(s.url);
       throw e;
     }
-    nk.store.set('casting', { id: s.id, title: s.title, artist: s.artist, url: s.url, at: Date.now(), transcoded: s.transcoded || '' });
+    nk.store.set('casting', { id: s.id, title: s.title, artist: s.artist, url: s.url, at: Date.now(), transcoded: s.transcoded || '', direct: !!s.direct });
     await startSync(d, s);
     const conv = s.transcoded ? '（设备不收 ' + String(s.from || '').toUpperCase() + '，已转成 ' + String(s.transcoded).toUpperCase().replace('L16', 'LPCM') + '）' : '';
     return { toast: '已投放到「' + d.name + '」：' + s.title + conv };
