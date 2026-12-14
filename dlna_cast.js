@@ -3,7 +3,7 @@
 // @name:en DLNA Cast
 // @name:ja DLNA キャスト
 // @type feature
-// @version 1.3.0
+// @version 1.4.0
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, lan, lan.serve, player.remote
@@ -16,6 +16,9 @@
 // @details 新版 NEKOPLAY 的「播放设备」面板里也会列出搜到的 DLNA 设备：点一台就选它当投放设备，点正在投放的那台就停止投放
 // @details 投放后由设备从这台电脑拉取歌曲播放，支持拖进度；停止投放后地址立即收回
 // @details 新版电脑版 NEKOPLAY 投放后播放页和播放条跟着设备走：进度条、时间和歌词高亮按设备实际播放位置走，在设备上暂停、继续、跳转也会同步；设备支持跳转时在 NEKOPLAY 拖进度条能控制设备。设备报不出进度时显示 --:--，不拿估算值冒充；设备停止、断开或换放别的内容时提示投放已结束
+// @details 投放前先问设备收哪些格式；设备不收这首的格式（比如只收 MP3 的音箱遇到 FLAC）时，新版 NEKOPLAY 先在电脑上转成设备收的 MP3 / WAV 再投，转码要几秒
+// @details 投放中在列表里点歌、点上一首 / 下一首，新版 NEKOPLAY 会把那首投到设备上；一首放完自动投下一首
+// @details 设备一直没来电脑取歌时会说清楚：多半是电脑防火墙挡住了，或者电脑和设备不在同一个网络
 // @details 需要桌面版 NEKOPLAY（Windows / macOS / Linux）；第一次投放时 Windows 可能弹防火墙询问，允许「专用网络」即可
 // @details 例：NEKOPLAY → MiAir Next → 小米 AI 音箱；其他兼容 DLNA MediaRenderer 的设备同理
 
@@ -24,10 +27,14 @@ const CAN_CAST = nk.host.has('lan.serve');
 const CAN_ONLINE = nk.host.has('lan.serveOnline');
 // 本体 0.8.4+（#143）：把投放发布成一个跟着设备走的远端会话
 const CAN_SYNC = nk.host.has('player.remote@3');
+// 本体 0.8.4+：serve 认曲目引用和 accept、nk.lan.stats；有播放内核时能转码
+const CAN_V2 = nk.host.has('lan.serve@2');
+const CAN_TRANSCODE = CAN_V2 && nk.host.has('lan.transcode');
 /** 同步时多久问一次设备 */
 const POLL_MS = 1000;
 const RENDERER = 'urn:schemas-upnp-org:device:MediaRenderer:1';
 const AVT = 'urn:schemas-upnp-org:service:AVTransport:';
+const CM = 'urn:schemas-upnp-org:service:ConnectionManager:';
 
 // ---------- 小工具 ----------
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -67,19 +74,24 @@ async function describe(location) {
   const services = xml.match(/<(?:[\w-]+:)?service>[\s\S]*?<\/(?:[\w-]+:)?service>/gi) || [];
   const svc = services.find((s) => tag(s, 'serviceType').indexOf(AVT) === 0);
   if (!svc) throw new Error('这个设备不能接收投放（没有 AVTransport 服务）');
+  const cm = services.find((s) => tag(s, 'serviceType').indexOf(CM) === 0);
   return { location, name: tag(xml, 'friendlyName') || hostOf(location), model: tag(xml, 'modelName'),
-    control: absolute(base, tag(svc, 'controlURL')), service: tag(svc, 'serviceType') };
+    control: absolute(base, tag(svc, 'controlURL')), service: tag(svc, 'serviceType'),
+    cm: cm ? { control: absolute(base, tag(cm, 'controlURL')), service: tag(cm, 'serviceType') } : null };
 }
 
 /** 发一个 AVTransport 动作；设备回错误时抛出它给的说明 */
-async function soap(dev, action, args) {
+function soap(dev, action, args) { return call(dev, action, args, true); }
+
+/** 发一个 UPnP 动作到 svc（{control, service}）；instance 为 true 时带 InstanceID=0（AVTransport 的动作都要） */
+async function call(svc, action, args, instance) {
   const body = '<?xml version="1.0" encoding="utf-8"?>'
     + '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
-    + '<u:' + action + ' xmlns:u="' + dev.service + '"><InstanceID>0</InstanceID>'
+    + '<u:' + action + ' xmlns:u="' + svc.service + '">' + (instance ? '<InstanceID>0</InstanceID>' : '')
     + Object.keys(args || {}).map((k) => '<' + k + '>' + esc(args[k]) + '</' + k + '>').join('')
     + '</u:' + action + '></s:Body></s:Envelope>';
-  const r = await nk.http({ url: dev.control, method: 'POST', body, timeout: 8,
-    headers: { 'Content-Type': 'text/xml; charset="utf-8"', SOAPACTION: '"' + dev.service + '#' + action + '"' } });
+  const r = await nk.http({ url: svc.control, method: 'POST', body, timeout: 8,
+    headers: { 'Content-Type': 'text/xml; charset="utf-8"', SOAPACTION: '"' + svc.service + '#' + action + '"' } });
   if (r.status !== 200) {
     const why = tag(r.body || '', 'errorDescription') || tag(r.body || '', 'faultstring');
     throw new Error(action + ' 失败（HTTP ' + r.status + (why ? '：' + why : '') + '）');
@@ -89,7 +101,10 @@ async function soap(dev, action, args) {
 
 /** 设备显示用的元数据（DIDL-Lite） */
 function didl(s) {
-  const info = 'http-get:*:' + s.mime + ':DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
+  // 只认 MP3 的音箱常常要看到 DLNA.ORG_PN=MP3 才肯放；转码出来的 L16 是 LPCM
+  const m = String(s.mime || '').split(';')[0].trim().toLowerCase();
+  const pn = m === 'audio/mpeg' ? 'DLNA.ORG_PN=MP3;' : m === 'audio/l16' ? 'DLNA.ORG_PN=LPCM;' : '';
+  const info = 'http-get:*:' + s.mime + ':' + pn + 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
   return '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
     + '<item id="nekoplay" parentID="-1" restricted="1">'
     + '<dc:title>' + esc(s.title) + '</dc:title><dc:creator>' + esc(s.artist) + '</dc:creator>'
@@ -138,6 +153,7 @@ async function scan() {
 async function stopCast(quiet) {
   const c = casting();
   const d = device();
+  queue = null;
   await endSync('已停止投放');
   nk.store.set('casting', null);
   nk.lan.stop();
@@ -145,22 +161,93 @@ async function stopCast(quiet) {
   return c;
 }
 
+// ---------- 设备收哪些格式 ----------
+const sinks = {}; // 设备说明地址 → 收的类型（GetProtocolInfo 的 Sink 第三段）；问不到是 null
+
+/** 老版本存下的设备没有 ConnectionManager 地址：重新读一次设备说明补上 */
+async function withCm(d) {
+  if (d.cm !== undefined) return d;
+  try {
+    const f = await describe(d.location);
+    if (device() && device().location === d.location) nk.store.set('device', f);
+    return f;
+  } catch (e) { return Object.assign({}, d, { cm: null }); }
+}
+
+async function sinkOf(d) {
+  if (Object.prototype.hasOwnProperty.call(sinks, d.location)) return sinks[d.location];
+  let l = null;
+  if (d.cm) {
+    try {
+      const sink = tag(await call(d.cm, 'GetProtocolInfo', {}, false), 'Sink');
+      l = sink.split(',').map((p) => (p.trim().split(':')[2] || '').trim()).filter(Boolean);
+      if (!l.length) l = null;
+    } catch (e) { nk.log('问不到设备收的格式', String(e && e.message || e)); }
+  }
+  sinks[d.location] = l;
+  return l;
+}
+
+/** 给人看的格式名：audio/mpeg → MP3 */
+function formatNames(l) {
+  const map = { 'audio/mpeg': 'MP3', 'audio/mp3': 'MP3', 'audio/x-mp3': 'MP3', 'audio/flac': 'FLAC', 'audio/x-flac': 'FLAC', 'audio/wav': 'WAV', 'audio/x-wav': 'WAV',
+    'audio/wave': 'WAV', 'audio/l16': 'LPCM', 'audio/mp4': 'AAC', 'audio/x-m4a': 'AAC', 'audio/aac': 'AAC', 'audio/ogg': 'OGG', 'audio/x-ms-wma': 'WMA', 'audio/ape': 'APE', 'audio/x-ape': 'APE' };
+  const out = [];
+  (l || []).forEach((m) => {
+    const k = m.split(';')[0].trim().toLowerCase();
+    if (k.indexOf('audio/') !== 0 && k !== '*' && k !== '*/*') return;
+    const n = k === '*' || k === '*/*' || k === 'audio/*' ? '任意格式' : (map[k] || k.replace('audio/', '').toUpperCase());
+    if (out.indexOf(n) < 0) out.push(n);
+  });
+  return out;
+}
+
+// ---------- 投放队列 ----------
+// 投放中在列表里点歌、上一首 / 下一首（本体发 replace / playItem / next / prev / add）：插件记住这串歌，逐首投给设备
+let queue = null; // { tracks: [曲目或曲目引用], items: [项 id], index }
+let qseq = 0;
+const newItems = (n) => { qseq++; return Array.from({ length: n }, (_, i) => 'q' + qseq + '_' + i); };
+
 // ---------- 跟着设备同步（#143） ----------
 // 投放后把设备发布成本体的远端会话：播放页、播放条、进度条、歌词都跟着设备报的位置走，
 // 在 NEKOPLAY 里点播放 / 暂停 / 拖进度经 onRemoteCommand 转给设备。
-let sync = null; // { sid, dev, s, timer, busy, fails, state, pos, known, sawPlay, zeroSince, startedAt, seekable }
+let sync = null; // { sid, dev, s, timer, busy, fails, state, pos, known, sawPlay, zeroSince, startedAt, seekable, switching }
 
-/** 设备说的状态 + 位置 → 会话快照 */
-function snapOf(x) {
+/** 设备说的状态 + 位置 → 会话快照；withQueue 时带上整个队列（换歌时发一次，平时不重复发） */
+function snapOf(x, withQueue) {
   const s = x.s;
   const dur = x.dur > 0 ? x.dur : (s.duration || 0);
-  return { track: { served: s.url, title: s.title, artist: s.artist, album: s.album, duration: dur, cover: s.cover },
+  const o = { track: { served: s.url, title: s.title, artist: s.artist, album: s.album, duration: dur, cover: s.cover },
     playing: x.state === 'PLAYING', loading: x.state === 'TRANSITIONING' || !x.sawPlay,
     position: x.known ? Math.max(0, x.pos) : 0, duration: dur, positionKnown: !!x.known };
+  if (queue) {
+    o.index = queue.index; o.itemId = queue.items[queue.index];
+    if (withQueue) {
+      o.queue = queue.tracks.map((t, i) => (i === queue.index ? Object.assign({}, t, { served: s.url }) : t));
+      o.items = queue.items.slice();
+    }
+  }
+  return o;
+}
+
+/** 远端会话支持的操作：有队列能力时多了点歌和切歌 */
+function opsOf(seekable) {
+  return ['play', 'pause', 'toggle'].concat(seekable ? ['seek'] : [], CAN_V2 ? ['next', 'prev', 'playItem', 'replace', 'add'] : []);
+}
+
+function fresh(x, s) {
+  Object.assign(x, { s, state: 'TRANSITIONING', pos: 0, dur: 0, known: false, sawPlay: false, zeroSince: 0, startedAt: Date.now(), fails: 0, hitsSeen: false });
 }
 
 async function startSync(d, s) {
   if (!CAN_SYNC) return;
+  // 同一台设备上换歌：接着用这个会话，界面不跳回本机
+  if (sync && sync.dev.location === d.location) {
+    const x = sync;
+    x.dev = d; fresh(x, s);
+    try { await nk.player.session.update(x.sid, { snapshot: snapOf(x, true), connected: true, error: '' }); } catch (e) { /* 会话没了就当没同步 */ }
+    return;
+  }
   await endSync(null);
   // 设备说了自己能做哪些操作：明确不带 Seek 的就不让拖；问不到的先当能拖，拖失败时提示
   let seekable = true;
@@ -168,12 +255,11 @@ async function startSync(d, s) {
     const acts = tag(await soap(d, 'GetCurrentTransportActions', {}), 'Actions');
     if (acts) seekable = /(^|,)\s*Seek\s*(,|$)/i.test(acts) || /seek/i.test(acts);
   } catch (e) { /* 不少设备不实现这个动作 */ }
-  const x = { sid: null, dev: d, s, timer: null, busy: false, fails: 0, state: 'TRANSITIONING', pos: 0, dur: 0, known: false,
-    sawPlay: false, zeroSince: 0, startedAt: Date.now(), seekable };
+  const x = { sid: null, dev: d, timer: null, busy: false, seekable, switching: false };
+  fresh(x, s);
   try {
     x.sid = await nk.player.session.registerProvider({ name: d.name, platform: 'dlna', cast: true,
-      ops: ['play', 'pause', 'toggle'].concat(seekable ? ['seek'] : []),
-      actions: [{ id: 'stop', label: '停止投放' }], snapshot: snapOf(x) });
+      ops: opsOf(seekable), actions: [{ id: 'stop', label: '停止投放' }], snapshot: snapOf(x, true) });
   } catch (e) {
     // 没给「远端播放会话」权限：照旧投放，只是界面不跟着设备走
     nk.log('不同步进度', String(e && e.message || e));
@@ -196,33 +282,51 @@ async function endSync(msg) {
 /** 设备自己停了、断了或换放别的：收回地址，界面说明原因 */
 async function deviceEnded(x, msg) {
   if (sync !== x) return;
+  queue = null;
   await endSync(msg);
   if (casting() && casting().url === x.s.url) { nk.store.set('casting', null); nk.lan.stop(); }
 }
 
+/** 设备有没有来这台电脑取过歌（本体 lan.serve@2）；问不到返回 null */
+function fetched(x) {
+  if (!CAN_V2 || !nk.lan.stats) return null;
+  try { const st = nk.lan.stats(x.s.url); return st ? st.hits > 0 : null; } catch (e) { return null; }
+}
+const NO_FETCH = '设备一直没来这台电脑取歌：多半是电脑防火墙挡住了 NEKOPLAY 接收连接，或者电脑和设备不在同一个网络';
+
 /** 问一次设备的状态和位置 */
 async function poll(x) {
-  if (sync !== x || x.busy) return;
+  if (sync !== x || x.busy || x.switching) return;
   x.busy = true;
   try {
     const ti = await soap(x.dev, 'GetTransportInfo', {});
     const state = tag(ti, 'CurrentTransportState').toUpperCase();
     let pi = '';
     try { pi = await soap(x.dev, 'GetPositionInfo', {}); } catch (e) { pi = ''; }
-    if (sync !== x) return;
+    if (sync !== x || x.switching) return;
     const wasDown = x.fails >= 3;
     x.fails = 0;
     // 设备换放别的内容了（别的 App 投了歌、在音箱上点了别的）：不再跟着它
     const uri = tag(pi, 'TrackURI');
     if (uri && uri !== x.s.url && uri.indexOf(x.s.url) < 0 && x.sawPlay) { await deviceEnded(x, '设备已经在放别的内容'); return; }
+    // 设备说在放，但从没来取过歌：它放的不是这首（或者根本没放出声）
+    const got = fetched(x);
+    if (got) x.hitsSeen = true;
+    const waited = Date.now() - x.startedAt;
+    if (got === false && waited > 15000) { await deviceEnded(x, NO_FETCH); return; }
     if (state === 'PLAYING') x.sawPlay = true;
     if (state === 'STOPPED' || state === 'NO_MEDIA_PRESENT') {
       if (x.sawPlay) {
         const nearEnd = x.known && x.dur > 0 && x.dur - x.pos < 5000;
+        // 一首放完：队列里还有就投下一首
+        if (nearEnd && queue && queue.index + 1 < queue.tracks.length) { x.switching = true; setTimeout(() => { playAt(queue.index + 1).catch((e) => deviceEnded(x, String(e && e.message || e))).then(() => { x.switching = false; }); }, 0); return; }
         await deviceEnded(x, nearEnd ? '这首歌在设备上放完了' : '设备停止了播放');
         return;
       }
-      if (Date.now() - x.startedAt > 20000) { await deviceEnded(x, '设备没有开始播放'); return; }
+      if (waited > 20000) {
+        await deviceEnded(x, got === false ? NO_FETCH : x.hitsSeen ? '设备取了歌但没有开始播放，可能不支持这种格式' : '设备没有开始播放');
+        return;
+      }
     }
     const rel = pi ? parseTime(tag(pi, 'RelTime')) : null;
     const dur = pi ? parseTime(tag(pi, 'TrackDuration')) : null;
@@ -232,7 +336,7 @@ async function poll(x) {
     x.known = rel != null && !(x.zeroSince && Date.now() - x.zeroSince > 5000);
     if (rel != null) x.pos = rel;
     x.state = state || x.state;
-    const o = { snapshot: snapOf(x) };
+    const o = { snapshot: snapOf(x, false) };
     if (wasDown) { o.connected = true; o.error = ''; }
     await nk.player.session.update(x.sid, o);
   } catch (e) {
@@ -244,25 +348,79 @@ async function poll(x) {
   } finally { x.busy = false; }
 }
 
-async function cast(track) {
-  if (!CAN_CAST) return { toast: '这个版本的 NEKOPLAY 不支持投放（需要桌面版 0.7.1 或更新）' };
-  const d = device();
-  if (!d) return { toast: '先选一个投放设备', open: 'plugin:dlna_cast' };
-  if (!track || !track.id) return { toast: '这首歌不能投放' };
-  await endSync(null);
-  nk.lan.stop();
-  const s = nk.lan.serve(track, { peer: hostOf(d.control) });
-  try { await soap(d, 'Stop', {}); } catch (e) { /* 设备空闲时有的会报错，不影响 */ }
-  try {
-    await soap(d, 'SetAVTransportURI', { CurrentURI: s.url, CurrentURIMetaData: didl(s) });
-    await soap(d, 'Play', { Speed: '1' });
-  } catch (e) {
-    nk.lan.stop(s.url);
-    throw e;
+const queueOp = (op) => ['next', 'prev', 'playItem', 'replace', 'add'].indexOf(op) >= 0;
+
+/** 投放中切歌、点歌、加歌（本体 Ctl 发来的 next / prev / playItem / replace / add） */
+async function queueCmd(cmd) {
+  const op = cmd.op;
+  if (!queue) queue = { tracks: [], items: [], index: -1 };
+  if (op === 'add') {
+    const l = Array.isArray(cmd.tracks) ? cmd.tracks.filter(Boolean) : [];
+    if (!l.length) return { ok: false, message: '没有要加的歌' };
+    const at = cmd.after === 'current' ? queue.index + 1 : queue.tracks.length;
+    queue.tracks.splice(at, 0, ...l);
+    queue.items.splice(at, 0, ...newItems(l.length));
+    if (sync) { try { await nk.player.session.update(sync.sid, { snapshot: snapOf(sync, true) }); } catch (e) { /* 只影响显示 */ } }
+    return { ok: true };
   }
-  nk.store.set('casting', { id: s.id, title: s.title, artist: s.artist, url: s.url, at: Date.now() });
-  await startSync(d, s);
-  return { toast: '已投放到「' + d.name + '」：' + s.title };
+  let i;
+  if (op === 'replace') {
+    const l = Array.isArray(cmd.tracks) ? cmd.tracks.filter(Boolean) : [];
+    if (!l.length) return { ok: false, message: '没有要放的歌' };
+    queue = { tracks: l, items: newItems(l.length), index: 0 };
+    i = Math.max(0, Math.min(l.length - 1, cmd.index | 0));
+  } else if (op === 'playItem') i = queue.items.indexOf(String(cmd.item));
+  else if (op === 'next') i = queue.index + 1;
+  else i = queue.index - 1;
+  if (i < 0 || i >= queue.tracks.length) return { ok: false, message: op === 'next' ? '已经是最后一首' : op === 'prev' ? '已经是第一首' : '队列里没有这首' };
+  const r = await playAt(i);
+  try { if (r && r.toast) nk.ui.toast(r.toast); } catch (e) { /* 老本体没有 */ }
+  return { ok: true };
+}
+
+/** 投队列里第 i 首 */
+async function playAt(i) {
+  if (!queue || i < 0 || i >= queue.tracks.length) throw new Error('队列里没有这首');
+  queue.index = i;
+  return cast(queue.tracks[i], true);
+}
+
+/** 把一首歌投到选好的设备；fromQueue 为 false 时（曲目菜单里点的）队列重置成只有这一首 */
+async function cast(track, fromQueue) {
+  if (!CAN_CAST) return { toast: '这个版本的 NEKOPLAY 不支持投放（需要桌面版 0.7.1 或更新）' };
+  let d = device();
+  if (!d) return { toast: '先选一个投放设备', open: 'plugin:dlna_cast' };
+  if (!track || !(track.id || track.kind)) return { toast: '这首歌不能投放' };
+  if (!fromQueue) queue = { tracks: [track], items: newItems(1), index: 0 };
+  const x = sync && sync.dev.location === d.location ? sync : null;
+  if (x) x.switching = true;
+  try {
+    if (!x) await endSync(null);
+    d = CAN_V2 ? await withCm(d) : d;
+    const sink = CAN_V2 ? await sinkOf(d) : null;
+    // 设备收的格式里没有「任意格式」时可能要转码，先说一声（转码要几秒）
+    if (CAN_TRANSCODE && sink && !sink.some((m) => /^(\*|\*\/\*|audio\/\*)$/i.test(m.split(';')[0].trim()))) {
+      try { nk.ui.toast('正在准备投放到「' + d.name + '」…'); } catch (e) { /* 老本体没有 */ }
+    }
+    nk.lan.stop();
+    const s = nk.lan.serve(track, Object.assign({ peer: hostOf(d.control) }, sink ? { accept: sink } : {}));
+    try { await soap(d, 'Stop', {}); } catch (e) { /* 设备空闲时有的会报错，不影响 */ }
+    try {
+      await soap(d, 'SetAVTransportURI', { CurrentURI: s.url, CurrentURIMetaData: didl(s) });
+      await soap(d, 'Play', { Speed: '1' });
+    } catch (e) {
+      nk.lan.stop(s.url);
+      throw e;
+    }
+    nk.store.set('casting', { id: s.id, title: s.title, artist: s.artist, url: s.url, at: Date.now(), transcoded: s.transcoded || '' });
+    await startSync(d, s);
+    const conv = s.transcoded ? '（设备不收 ' + String(s.from || '').toUpperCase() + '，已转成 ' + String(s.transcoded).toUpperCase().replace('L16', 'LPCM') + '）' : '';
+    return { toast: '已投放到「' + d.name + '」：' + s.title + conv };
+  } catch (e) {
+    // 换歌失败：上一首的地址已经收回了，结束这次投放，别让界面卡在设备上
+    if (x && sync === x) { queue = null; await endSync('换歌失败：' + String(e && e.message || e)); nk.store.set('casting', null); }
+    throw e;
+  } finally { if (x) x.switching = false; }
 }
 
 function pageTree() {
@@ -280,6 +438,9 @@ function pageTree() {
     d ? { type: 'item', title: d.name, sub: (d.model ? d.model + ' · ' : '') + hostOf(d.location), icon: 'send' }
       : { type: 'text', tone: 'sub', text: '还没有选设备' },
   ];
+  const fm = d && sinks[d.location] ? formatNames(sinks[d.location]) : [];
+  if (fm.length) kids.push({ type: 'text', tone: 'sub', size: 13, text: '这台设备收：' + fm.join('、') + (CAN_TRANSCODE ? '。别的格式会先转码再投' : '') });
+  if (c && c.transcoded) kids.push({ type: 'text', tone: 'sub', size: 13, text: '这首已转成 ' + String(c.transcoded).toUpperCase().replace('L16', 'LPCM') + ' 投放' });
   if (c) {
     kids.push({ type: 'row', gap: 8, children: [
       { type: 'text', text: '正在投放：' + c.title + (c.artist ? ' - ' + c.artist : ''), grow: true },
@@ -342,6 +503,9 @@ nk.registerFeature({
       else if (op === 'pause' || op === 'toggle') await soap(x.dev, 'Pause', {});
       else if (op === 'seek') {
         try { await soap(x.dev, 'Seek', { Unit: 'REL_TIME', Target: hmsSeek(cmd.position || 0) }); } catch (e) { return { ok: false, message: '这台设备不支持跳转进度' }; }
+      } else if (CAN_V2 && queueOp(op)) {
+        // 切歌、点歌：设备一次只能放一首，插件按队列把那首投过去
+        return await queueCmd(cmd);
       } else return { ok: false, message: '投放时不支持这个操作' };
       // 马上再问一次，界面不用等下一轮
       setTimeout(() => { poll(x); }, 300);
