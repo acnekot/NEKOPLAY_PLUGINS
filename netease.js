@@ -7,9 +7,9 @@
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
-// @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM 与心动模式
-// @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM and heartbeat mode
-// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM、ハートビートモード
+// @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式
+// @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM (with radio modes) and heartbeat mode
+// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM（ラジオモード選択可）、ハートビートモード
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
@@ -189,7 +189,20 @@ nk.register({
     const a = (await api('/weapi/v1/discovery/new/songs', { areaId: 0, total: true })).data || [];
     return details(a.slice(0, 30).map(s => String(s.id)));
   },
-  async fm() { return ((await api('/weapi/v1/radio/get')).data || []).map(song); },
+  // 私人 FM：不带模式就是默认推荐；带模式走 radio/get 的 mode / subMode（场景模式写成 SCENE_RCMD:子模式）
+  async fmModes() {
+    return [
+      { id: 'DEFAULT', name: '推荐' }, { id: 'FAMILIAR', name: '熟悉' }, { id: 'EXPLORE', name: '探索' },
+      { id: 'SCENE_RCMD:EXERCISE', name: '运动' }, { id: 'SCENE_RCMD:FOCUS', name: '专注' }, { id: 'SCENE_RCMD:NIGHT_EMO', name: '夜晚' },
+    ];
+  },
+  async fm(mode) {
+    if (!mode || mode === 'DEFAULT') return ((await api('/weapi/v1/radio/get')).data || []).map(song);
+    const [m, sub] = String(mode).split(':');
+    const d = (await api('/weapi/v1/radio/get', sub ? { mode: m, subMode: sub, limit: 3 } : { mode: m, limit: 3 })).data || [];
+    // 个别模式（账号听歌太少时）可能给空的：退回默认推荐，FM 不会断
+    return d.length ? d.map(song) : ((await api('/weapi/v1/radio/get')).data || []).map(song);
+  },
   async fmTrash(id) { await api('/weapi/radio/trash/add', { songId: id, alg: 'RT', time: 25 }); },
   async toplists() {
     let a; try { a = (await api('/weapi/toplist')).list; } catch (e) {}

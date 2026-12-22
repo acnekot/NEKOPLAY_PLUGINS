@@ -190,14 +190,18 @@
       "id": "meters",
       "name": "音频仪表",
       "type": "meter",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "author": "NEKOPLAY",
       "desc": "实时频谱、波形、相位、示波器、响度（LUFS）与瀑布频谱；桌面吸附屏幕边缘置顶，手机在播放页显示仪表带",
       "minHost": "0.7.1",
       "url": "meters.js",
-      "sha256": "e2cab21f0b6f4fd8bcc0c3464c3070356eb998417cc998825d7ec31494a49c3b",
+      "sha256": "c31cffe5f9b45b02f9889c8fc056fc0e519a33706afaf514e7b8f93f9f27fb7e",
       "api": 4,
-      "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU",
+      "details": "桌面：设置 → 播放 → 打开「桌面仪表条」，吸附在屏幕上 / 下边缘置顶显示；拖分隔线调宽度，右键切换布局和吸附位置\n手机：播放页封面下面的仪表带左右滑切换仪表，点一下进入全屏仪表；横屏自动铺成一排\n频谱默认是按倍频程分段的柱状图（带峰值小帽和频率刻度），「极简」布局用平滑曲线；颜色跟着深浅色和外观主题走\n频谱悬停（手机按住拖动）显示频率、音高和电平；点响度表清零积分响度\n响度按 ITU-R BS.1770 / EBU R128 计算（瞬时 M、短时 S、积分 I），换歌时自动重新积分\n只做声明：采样、分析和绘制都由本体完成，插件拿不到原始音频，也不占插件 CPU",
+      "screenshots": [
+        "screenshots/meters-1.jpg",
+        "screenshots/meters-2.jpg"
+      ],
       "i18n": {
         "en": {
           "name": "Audio Meters",
@@ -215,11 +219,11 @@
       "type": "source",
       "version": "1.5.0",
       "author": "NEKOPLAY",
-      "desc": "网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM 与心动模式",
+      "desc": "网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式",
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "b0a536832b5936905d3dd352015ddad733d13bab12a6a4b71e50fc2928ca1674",
+      "sha256": "b96784a7ba3dab200b5cdef77c2ba173cd3cae9d40163bcaf127894d817f5d4a",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
       "screenshots": [
@@ -228,11 +232,11 @@
       "i18n": {
         "en": {
           "name": "NetEase Cloud Music",
-          "desc": "NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM and heartbeat mode"
+          "desc": "NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM (with radio modes) and heartbeat mode"
         },
         "ja": {
           "name": "NetEase Cloud Music",
-          "desc": "NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM、ハートビートモード"
+          "desc": "NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM（ラジオモード選択可）、ハートビートモード"
         }
       }
     },
