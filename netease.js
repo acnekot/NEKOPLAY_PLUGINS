@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.4.1
+// @version 1.5.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -69,7 +69,7 @@ function song(s) {
 }
 const styleGroup = (o) => ({ id: o.categoryId != null ? String(o.categoryId) : '', name: o.categoryName || '', tags: (o.tagVOList || []).filter(t => t && t.tagId != null).map(t => ({ id: String(t.tagId), name: t.tagName || String(t.tagId) })) });
 const albumOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), count: o.size || 0, year: year(o.publishTime), artist: (o.artist && o.artist.name) || ((o.artists || [])[0] || {}).name || '' });
-const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl) });
+const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl), creator: (o.creator && o.creator.nickname) || '', creatorAvatar: pic(o.creator && o.creator.avatarUrl) });
 const artistOf = (o, followed) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl || o.img1v1Url), songs: o.musicSize || 0, albums: o.albumSize || 0, followed: !!followed });
 const mvOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.imgurl16v9 || o.cover || o.picUrl || o.imgurl), artist: o.artistName || '', duration: o.duration || 0, plays: o.playCount || 0 });
 function commentOf(c) {
@@ -292,6 +292,32 @@ nk.register({
     const { j } = await raw('/weapi/playlist/manipulate/tracks', { op, pid, trackIds: JSON.stringify(ids), imme: 'true' });
     if (j.code === 502) throw new Error('歌曲已经在歌单里了');
     if (j.code !== 200) throw new Error((j.message || '操作失败') + '（' + j.code + '）');
+  },
+  // ---------- 编辑自建歌单（宿主 playlist.edit） ----------
+  async playlistInfo(id) {
+    const p = (await api('/weapi/v6/playlist/detail', { id, n: 0, s: 0 })).playlist || {};
+    return { name: p.name || '', cover: pic(p.coverImgUrl), desc: p.description || '' };
+  },
+  async updatePlaylist(id, info) {
+    info = info || {};
+    if (info.name != null) await api('/weapi/playlist/update/name', { id, name: String(info.name) });
+    if (info.desc != null) await api('/weapi/playlist/desc/update', { id, desc: String(info.desc) });
+  },
+  // 换封面：先要一个上传凭证，把 jpg 传到网易云的图床，再把图片 id 设成歌单封面。只有支持 nk.http bodyBase64 的宿主（playlist.edit）才会调它
+  async playlistCover(id, jpegBase64) {
+    const t = (await api('/weapi/nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: 'cover_' + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' })).result || {};
+    if (!t.objectKey || !t.token) throw new Error('没拿到上传凭证');
+    const up = await nk.http({
+      url: `https://nosup-hz1.127.net/yyimgs/${t.objectKey}?offset=0&complete=true&version=1.0`, method: 'POST',
+      headers: { 'x-nos-token': t.token, 'Content-Type': 'image/jpeg' }, bodyBase64: jpegBase64,
+    });
+    if (up.status !== 200) throw new Error('封面上传失败（' + up.status + '）');
+    await api('/weapi/playlist/cover/update', { id, coverImgId: t.docId });
+  },
+  // 歌单曲目顺序：ids 是完整的新顺序
+  async reorderPlaylist(pid, ids) {
+    const { j } = await raw('/weapi/playlist/manipulate/tracks', { op: 'update', pid, trackIds: JSON.stringify(ids.map(Number)), imme: 'true' });
+    if (j.code !== 200) throw new Error((j.message || '调整顺序失败') + '（' + j.code + '）');
   },
   async subscribePlaylist(id, on) { await api(`/weapi/playlist/${on ? 'subscribe' : 'unsubscribe'}`, { id }); },
   async followArtist(id, on) { await api(`/weapi/artist/${on ? 'sub' : 'unsub'}`, { artistId: id, artistIds: `[${id}]` }); },
