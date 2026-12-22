@@ -7,9 +7,9 @@
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
-// @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM 与心动模式
-// @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM and heartbeat mode
-// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM、ハートビートモード
+// @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式
+// @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM (with radio modes) and heartbeat mode
+// @desc:ja NetEase の音源：検索、逐語歌詞、デイリーおすすめ（スタイル別あり）、パーソナル FM（ラジオモード選択可）、ハートビートモード
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
@@ -69,7 +69,7 @@ function song(s) {
 }
 const styleGroup = (o) => ({ id: o.categoryId != null ? String(o.categoryId) : '', name: o.categoryName || '', tags: (o.tagVOList || []).filter(t => t && t.tagId != null).map(t => ({ id: String(t.tagId), name: t.tagName || String(t.tagId) })) });
 const albumOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), count: o.size || 0, year: year(o.publishTime), artist: (o.artist && o.artist.name) || ((o.artists || [])[0] || {}).name || '' });
-const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl) });
+const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl), creator: (o.creator && o.creator.nickname) || '', creatorAvatar: pic(o.creator && o.creator.avatarUrl) });
 const userBrief = (o) => ({ uid: String(o.userId), name: o.nickname || '', avatar: pic(o.avatarUrl), signature: o.signature || '', followed: !!o.followed });
 const artistOf = (o, followed) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl || o.img1v1Url), songs: o.musicSize || 0, albums: o.albumSize || 0, followed: !!followed });
 const mvOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.imgurl16v9 || o.cover || o.picUrl || o.imgurl), artist: o.artistName || '', duration: o.duration || 0, plays: o.playCount || 0 });
@@ -201,7 +201,20 @@ nk.register({
     const a = (await api('/weapi/v1/discovery/new/songs', { areaId: 0, total: true })).data || [];
     return details(a.slice(0, 30).map(s => String(s.id)));
   },
-  async fm() { return ((await api('/weapi/v1/radio/get')).data || []).map(song); },
+  // 私人 FM：不带模式就是默认推荐；带模式走 radio/get 的 mode / subMode（场景模式写成 SCENE_RCMD:子模式）
+  async fmModes() {
+    return [
+      { id: 'DEFAULT', name: '推荐' }, { id: 'FAMILIAR', name: '熟悉' }, { id: 'EXPLORE', name: '探索' },
+      { id: 'SCENE_RCMD:EXERCISE', name: '运动' }, { id: 'SCENE_RCMD:FOCUS', name: '专注' }, { id: 'SCENE_RCMD:NIGHT_EMO', name: '夜晚' },
+    ];
+  },
+  async fm(mode) {
+    if (!mode || mode === 'DEFAULT') return ((await api('/weapi/v1/radio/get')).data || []).map(song);
+    const [m, sub] = String(mode).split(':');
+    const d = (await api('/weapi/v1/radio/get', sub ? { mode: m, subMode: sub, limit: 3 } : { mode: m, limit: 3 })).data || [];
+    // 个别模式（账号听歌太少时）可能给空的：退回默认推荐，FM 不会断
+    return d.length ? d.map(song) : ((await api('/weapi/v1/radio/get')).data || []).map(song);
+  },
   async fmTrash(id) { await api('/weapi/radio/trash/add', { songId: id, alg: 'RT', time: 25 }); },
   async toplists() {
     let a; try { a = (await api('/weapi/toplist')).list; } catch (e) {}
@@ -304,6 +317,32 @@ nk.register({
     const { j } = await raw('/weapi/playlist/manipulate/tracks', { op, pid, trackIds: JSON.stringify(ids), imme: 'true' });
     if (j.code === 502) throw new Error('歌曲已经在歌单里了');
     if (j.code !== 200) throw new Error((j.message || '操作失败') + '（' + j.code + '）');
+  },
+  // ---------- 编辑自建歌单（宿主 playlist.edit） ----------
+  async playlistInfo(id) {
+    const p = (await api('/weapi/v6/playlist/detail', { id, n: 0, s: 0 })).playlist || {};
+    return { name: p.name || '', cover: pic(p.coverImgUrl), desc: p.description || '' };
+  },
+  async updatePlaylist(id, info) {
+    info = info || {};
+    if (info.name != null) await api('/weapi/playlist/update/name', { id, name: String(info.name) });
+    if (info.desc != null) await api('/weapi/playlist/desc/update', { id, desc: String(info.desc) });
+  },
+  // 换封面：先要一个上传凭证，把 jpg 传到网易云的图床，再把图片 id 设成歌单封面。只有支持 nk.http bodyBase64 的宿主（playlist.edit）才会调它
+  async playlistCover(id, jpegBase64) {
+    const t = (await api('/weapi/nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: 'cover_' + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' })).result || {};
+    if (!t.objectKey || !t.token) throw new Error('没拿到上传凭证');
+    const up = await nk.http({
+      url: `https://nosup-hz1.127.net/yyimgs/${t.objectKey}?offset=0&complete=true&version=1.0`, method: 'POST',
+      headers: { 'x-nos-token': t.token, 'Content-Type': 'image/jpeg' }, bodyBase64: jpegBase64,
+    });
+    if (up.status !== 200) throw new Error('封面上传失败（' + up.status + '）');
+    await api('/weapi/playlist/cover/update', { id, coverImgId: t.docId });
+  },
+  // 歌单曲目顺序：ids 是完整的新顺序
+  async reorderPlaylist(pid, ids) {
+    const { j } = await raw('/weapi/playlist/manipulate/tracks', { op: 'update', pid, trackIds: JSON.stringify(ids.map(Number)), imme: 'true' });
+    if (j.code !== 200) throw new Error((j.message || '调整顺序失败') + '（' + j.code + '）');
   },
   async subscribePlaylist(id, on) { await api(`/weapi/playlist/${on ? 'subscribe' : 'unsubscribe'}`, { id }); },
   async followArtist(id, on) { await api(`/weapi/artist/${on ? 'sub' : 'unsub'}`, { artistId: id, artistIds: `[${id}]` }); },
