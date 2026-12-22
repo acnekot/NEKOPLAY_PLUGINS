@@ -223,7 +223,7 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "4eec93b8bf63b92b0a092d6339883eb88efcb78ed6e08cf529caa1a9f2da149b",
+      "sha256": "b96784a7ba3dab200b5cdef77c2ba173cd3cae9d40163bcaf127894d817f5d4a",
       "api": 4,
       "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
       "screenshots": [
