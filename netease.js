@@ -13,7 +13,7 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
-// @details 扫码登录后同步歌单、喜欢与个人主页
+// @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝
 // @screenshots screenshots/netease-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
@@ -70,6 +70,7 @@ function song(s) {
 const styleGroup = (o) => ({ id: o.categoryId != null ? String(o.categoryId) : '', name: o.categoryName || '', tags: (o.tagVOList || []).filter(t => t && t.tagId != null).map(t => ({ id: String(t.tagId), name: t.tagName || String(t.tagId) })) });
 const albumOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), count: o.size || 0, year: year(o.publishTime), artist: (o.artist && o.artist.name) || ((o.artists || [])[0] || {}).name || '' });
 const plOf = (o) => ({ id: String(o.id), name: o.name, count: o.trackCount || 0, cover: pic(o.coverImgUrl || o.picUrl), creator: (o.creator && o.creator.nickname) || '', creatorAvatar: pic(o.creator && o.creator.avatarUrl) });
+const userBrief = (o) => ({ uid: String(o.userId), name: o.nickname || '', avatar: pic(o.avatarUrl), signature: o.signature || '', followed: !!o.followed });
 const artistOf = (o, followed) => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl || o.img1v1Url), songs: o.musicSize || 0, albums: o.albumSize || 0, followed: !!followed });
 const mvOf = (o) => ({ id: String(o.id), name: o.name, cover: pic(o.imgurl16v9 || o.cover || o.picUrl || o.imgurl), artist: o.artistName || '', duration: o.duration || 0, plays: o.playCount || 0 });
 function commentOf(c) {
@@ -118,7 +119,7 @@ nk.register({
       case 'album': return ((await searchRes(q, 10, page)).albums || []).map(albumOf);
       case 'playlist': return ((await searchRes(q, 1000, page)).playlists || []).map(plOf);
       case 'artist': return ((await searchRes(q, 100, page)).artists || []).map(o => artistOf(o));
-      case 'user': return ((await searchRes(q, 1002, page)).userprofiles || []).map(o => ({ uid: String(o.userId), name: o.nickname, avatar: pic(o.avatarUrl), signature: o.signature || '' }));
+      case 'user': return ((await searchRes(q, 1002, page)).userprofiles || []).map(userBrief);
       case 'lyric': return details(((await searchRes(q, 1006, page)).songs || []).map(s => String(s.id)));
       default: return details(((await searchRes(q, 1, page)).songs || []).map(s => String(s.id)));   // 搜索结果没有封面，补一次详情
     }
@@ -160,10 +161,12 @@ nk.register({
   async artist(id) {
     try {
       const j = await api('/weapi/v1/artist/' + id);
-      if (!j.artist) throw new Error('没有找到这位歌手');
+      if (!j.artist) return null;
       const a = j.artist;
       return { name: a.name, cover: pic(a.picUrl), desc: a.briefDesc || '', songs: a.musicSize || 0, albums: a.albumSize || 0, followed: !!a.followed, tracks: (j.hotSongs || []).map(song) };
     } catch (e) {
+      // 没有这位歌手（id 不存在 404、id 不是数字 400）：返回 null，本体显示「歌手不存在」
+      if (/（(404|400)）$/.test(e.message || '')) return null;
       // 老接口被拦时，换成 头部信息 + 热门 50 首
       const d = (await api('/weapi/artist/head/info/get', { id })).data; if (!d || !d.artist) throw e;
       const a = d.artist, hot = (await api('/weapi/artist/top/song', { id })).songs || [];
@@ -177,6 +180,15 @@ nk.register({
   async user(id) {
     const j = await api('/weapi/v1/user/detail/' + id), p = j.profile; if (!p) throw new Error('没有找到这个用户');
     return { uid: String(id), name: p.nickname, avatar: pic(p.avatarUrl), bg: pic(p.backgroundUrl), signature: p.signature || '', level: j.level || 0, listened: j.listenSongs || 0, follows: p.follows || 0, fans: p.followeds || 0, followed: !!p.followed };
+  },
+  // 关注 / 粉丝：都按最新关注的在前，offset 翻页
+  async userFollows(u, offset, limit) {
+    const j = await api('/weapi/user/getfollows/' + u, { offset: offset || 0, limit: limit || 30, order: true });
+    return { items: (j.follow || []).map(userBrief), more: !!j.more };
+  },
+  async userFans(u, offset, limit) {
+    const j = await api('/weapi/user/getfolloweds', { userId: u, time: '0', offset: offset || 0, limit: limit || 30, getcounts: 'true' });
+    return { items: (j.followeds || []).map(userBrief), more: !!j.more };
   },
   async userPlaylists(u) {
     const a = (await api('/weapi/user/playlist', { uid: u, limit: 200, offset: 0, includeVideo: true })).playlist || [];

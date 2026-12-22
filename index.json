@@ -223,9 +223,9 @@
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "b96784a7ba3dab200b5cdef77c2ba173cd3cae9d40163bcaf127894d817f5d4a",
+      "sha256": "934b9e8c819ce74cd80e555ec6eb8166497fc6bcdc48865a6ea5468a62c4cfca",
       "api": 4,
-      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页",
+      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝",
       "screenshots": [
         "screenshots/netease-1.jpg"
       ],
