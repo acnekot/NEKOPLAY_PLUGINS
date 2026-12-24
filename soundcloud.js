@@ -1,7 +1,7 @@
 // @id soundcloud
 // @name SoundCloud
 // @type source
-// @version 1.2.2
+// @version 1.3.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -677,7 +677,7 @@ nk.register({
       bg: art(vis && vis.visual_url),
       signature: clean((u && u.description) || ''),
       level: 0,
-      listened: Number((u && u.track_count) || 0),
+      listened: Number((u && u.track_count) || 0), listenedLabel: '上传', listenedUnit: '首',
       follows: Number((u && u.followings_count) || 0),
       fans: Number((u && u.followers_count) || 0),
       followed: false,

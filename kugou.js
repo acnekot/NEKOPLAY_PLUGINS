@@ -3,7 +3,7 @@
 // @name:en Kugou Music (Concept)
 // @name:ja 酷狗音楽（コンセプト版）
 // @type source
-// @version 2.6.1
+// @version 2.7.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -253,7 +253,10 @@ async function syncVipInfo(force) {
       const busi = (d.busi_vip || []).find(v => v && v.is_vip === 1) || (d.busi_vip || [])[0] || {};
       const vipType = d.vip_type || busi.vip_type || (d.is_vip ? 6 : 0) || c.vip_type || 0;
       const vipToken = d.vip_token || busi.vip_token || c.vip_token || '';
-      const updated = Object.assign({}, c, { vip_type: vipType, vip_token: vipToken, vipSyncedAt: Date.now() });
+      // 到期时间：接口给「2027-01-01 00:00:00」这样的北京时间，解析不了就不记
+      const endRaw = String(busi.vip_end_time || d.vip_end_time || '');
+      const endMs = /^\d{4}-\d{2}-\d{2}/.test(endRaw) ? Date.parse(endRaw.replace(' ', 'T') + (endRaw.length > 10 ? '+08:00' : 'T00:00:00+08:00')) : 0;
+      const updated = Object.assign({}, c, { vip_type: vipType, vip_token: vipToken, vip_end: endMs > 0 ? endMs : 0, vipSyncedAt: Date.now() });
       saveCred(updated);
       return updated;
     }
@@ -1110,6 +1113,13 @@ nk.register({
     if (!c || !c.token) return null;
     await syncVipInfo(false);
     return { uid: String(c.userid), name: c.nick || String(c.userid), avatar: c.avatar || null };
+  },
+
+  // 自己的概念版 VIP：来自 get_union_vip（一小时内用缓存）；不是 VIP 返回 null
+  async vipInfo() {
+    const c = await syncVipInfo(false);
+    if (!c || !c.token || !c.vip_type) return null;
+    return { name: '酷狗概念版 VIP', level: 0, expireAt: c.vip_end > Date.now() ? c.vip_end : 0 };
   },
 
   async user(id) {
