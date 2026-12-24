@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.6.0
+// @version 1.7.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -191,7 +191,7 @@ nk.register({
   },
   async user(id) {
     const j = await api('/weapi/v1/user/detail/' + id), p = j.profile; if (!p) throw new Error('没有找到这个用户');
-    return { uid: String(id), name: p.nickname, avatar: pic(p.avatarUrl), bg: pic(p.backgroundUrl), signature: p.signature || '', level: j.level || 0, listened: j.listenSongs || 0, follows: p.follows || 0, fans: p.followeds || 0, followed: !!p.followed };
+    return { uid: String(id), name: p.nickname, avatar: pic(p.avatarUrl), bg: pic(p.backgroundUrl), signature: p.signature || '', level: j.level || 0, listened: j.listenSongs || 0, follows: p.follows || 0, fans: p.followeds || 0, followed: !!p.followed, createDays: j.createDays || 0 };
   },
   // 关注 / 粉丝：都按最新关注的在前，offset 翻页
   async userFollows(u, offset, limit) {
@@ -342,6 +342,27 @@ nk.register({
   // 换头像：传图后把图片 id 设成头像
   async avatarUpload(jpegBase64) {
     await api('/weapi/user/avatar/upload/v1', { imgid: await nosUpload(jpegBase64, 'avatar_') });
+  },
+  // 自己的会员：黑胶 SVIP / 黑胶 VIP / 音乐包里还没过期的那个，带黑胶等级和到期时间；不是会员返回 null
+  async vipInfo() {
+    if (!loggedIn()) return null;
+    const u = await uid(), now = Date.now();
+    let d = null;
+    try { d = (await api('/weapi/music-vip-membership/client/vip/info', { userId: u })).data; } catch (e) { d = null; }
+    if (d) {
+      const live = (o) => o && Number(o.expireTime) > now ? Number(o.expireTime) : 0;
+      const level = Number(d.redVipLevel) > 0 ? Number(d.redVipLevel) : 0;
+      const sv = live(d.redplus), v = live(d.associator), pk = live(d.musicPackage);
+      if (sv) return { name: '黑胶 SVIP', level, expireAt: sv };
+      if (v) return { name: '黑胶 VIP', level, expireAt: v };
+      if (pk) return { name: '音乐包', level: 0, expireAt: pk };
+      return null;
+    }
+    // 会员接口没拿到：退回账号里的会员类型（没有等级和到期时间）
+    const a = (await api('/weapi/w/nuser/account/get')).account || {};
+    if (a.vipType === 11) return { name: '黑胶 VIP' };
+    if (a.vipType === 10) return { name: '音乐包' };
+    return null;
   },
   async myPlaylists() { if (!loggedIn()) return []; const u = await uid(); return this.userPlaylists(u); },
   async like(id, on) { await api('/weapi/radio/like', { alg: 'itembased', trackId: id, like: on, time: '3' }); },

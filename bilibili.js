@@ -3,7 +3,7 @@
 // @name:en Bilibili
 // @name:ja ビリビリ
 // @type source
-// @version 1.6.3
+// @version 1.7.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -871,6 +871,16 @@ nk.register({
     throw new Error('哔哩哔哩账号信息获取失败（' + (j && j.code) + '）');
   },
 
+  // 自己的大会员：nav 接口的 vipStatus / vip_label / vipDueDate；不是大会员返回 null
+  async vipInfo() {
+    if (!getCred()) return null;
+    const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+    const d = j && j.code === 0 && j.data;
+    if (!d || !d.isLogin || d.vipStatus !== 1) return null;
+    const label = cleanText((d.vip_label && d.vip_label.text) || (d.vip && d.vip.label && d.vip.label.text) || '');
+    return { name: label || (d.vipType === 2 ? '年度大会员' : '大会员'), level: 0, expireAt: Number(d.vipDueDate || (d.vip && d.vip.due_date) || 0) };
+  },
+
   async user(id) {
     let mid = String(id || '').trim();
     if (!mid || !/^\d+$/.test(mid)) mid = String(nk.store.get('uid') || '');
@@ -887,7 +897,7 @@ nk.register({
         bg: pic(sp.l_img || sp.s_img),
         signature: cleanText(card.sign || ''),
         level: Number((card.level_info && card.level_info.current_level) || 0),
-        listened: Number(d.archive_count || 0),
+        listened: Number(d.archive_count || 0), listenedLabel: '投稿', listenedUnit: '个',
         follows: Number(card.attention || 0),
         fans: Number(card.fans || d.follower || 0),
         followed: !!d.following,
