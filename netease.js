@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.5.0
+// @version 1.6.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -13,7 +13,7 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
-// @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝
+// @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称和签名
 // @screenshots screenshots/netease-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
@@ -53,6 +53,18 @@ async function api(path, data) {
 async function plainGet(path) {
   const r = await nk.http({ url: 'https://music.163.com' + path, headers: { Referer: 'https://music.163.com/', 'User-Agent': UA } });
   try { return r.json(); } catch (e) { return {}; }
+}
+
+// 传一张 jpg 到网易云图床（歌单封面、头像都用它）：先要上传凭证，再传图，返回图片 id
+async function nosUpload(jpegBase64, prefix) {
+  const t = (await api('/weapi/nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: prefix + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' })).result || {};
+  if (!t.objectKey || !t.token) throw new Error('没拿到上传凭证');
+  const up = await nk.http({
+    url: `https://nosup-hz1.127.net/yyimgs/${t.objectKey}?offset=0&complete=true&version=1.0`, method: 'POST',
+    headers: { 'x-nos-token': t.token, 'Content-Type': 'image/jpeg' }, bodyBase64: jpegBase64,
+  });
+  if (up.status !== 200) throw new Error('图片上传失败（' + up.status + '）');
+  return t.docId;
 }
 
 // ---------- 数据转换 ----------
@@ -309,6 +321,28 @@ nk.register({
     uidCache = String(p.userId);
     return { uid: uidCache, name: p.nickname, avatar: pic(p.avatarUrl) };
   },
+  // ---------- 编辑个人资料（宿主 profile.edit） ----------
+  async profileInfo() {
+    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
+    return { name: p.nickname || '', avatar: pic(p.avatarUrl), signature: p.signature || '', gender: p.gender || 0 };
+  },
+  // 网易云的资料接口要整份提交：没改的生日、地区照原样带上
+  async updateProfile(info) {
+    info = info || {};
+    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
+    const { j } = await raw('/weapi/user/profile/update', {
+      avatarImgId: '0', birthday: p.birthday, city: p.city, province: p.province,
+      gender: info.gender != null ? Number(info.gender) : (p.gender || 0),
+      nickname: info.name != null ? String(info.name) : p.nickname,
+      signature: info.signature != null ? String(info.signature) : (p.signature || ''),
+    });
+    if (j.code === 505) throw new Error('这个昵称已经有人用了');
+    if (j.code !== 200) throw new Error((j.message || j.msg || '保存失败') + '（' + j.code + '）');
+  },
+  // 换头像：传图后把图片 id 设成头像
+  async avatarUpload(jpegBase64) {
+    await api('/weapi/user/avatar/upload/v1', { imgid: await nosUpload(jpegBase64, 'avatar_') });
+  },
   async myPlaylists() { if (!loggedIn()) return []; const u = await uid(); return this.userPlaylists(u); },
   async like(id, on) { await api('/weapi/radio/like', { alg: 'itembased', trackId: id, like: on, time: '3' }); },
   async createPlaylist(name, priv) { const j = await api('/weapi/playlist/create', { name, privacy: priv ? '10' : '0', type: 'NORMAL' }); return String((j.playlist && j.playlist.id) || j.id || ''); },
@@ -328,16 +362,9 @@ nk.register({
     if (info.name != null) await api('/weapi/playlist/update/name', { id, name: String(info.name) });
     if (info.desc != null) await api('/weapi/playlist/desc/update', { id, desc: String(info.desc) });
   },
-  // 换封面：先要一个上传凭证，把 jpg 传到网易云的图床，再把图片 id 设成歌单封面。只有支持 nk.http bodyBase64 的宿主（playlist.edit）才会调它
+  // 换封面：先把 jpg 传到网易云的图床，再把图片 id 设成歌单封面。只有支持 nk.http bodyBase64 的宿主（playlist.edit）才会调它
   async playlistCover(id, jpegBase64) {
-    const t = (await api('/weapi/nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: 'cover_' + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' })).result || {};
-    if (!t.objectKey || !t.token) throw new Error('没拿到上传凭证');
-    const up = await nk.http({
-      url: `https://nosup-hz1.127.net/yyimgs/${t.objectKey}?offset=0&complete=true&version=1.0`, method: 'POST',
-      headers: { 'x-nos-token': t.token, 'Content-Type': 'image/jpeg' }, bodyBase64: jpegBase64,
-    });
-    if (up.status !== 200) throw new Error('封面上传失败（' + up.status + '）');
-    await api('/weapi/playlist/cover/update', { id, coverImgId: t.docId });
+    await api('/weapi/playlist/cover/update', { id, coverImgId: await nosUpload(jpegBase64, 'cover_') });
   },
   // 歌单曲目顺序：ids 是完整的新顺序
   async reorderPlaylist(pid, ids) {
