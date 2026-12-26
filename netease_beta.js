@@ -3,10 +3,10 @@
 // @name:en NetEase Cloud Music Beta
 // @name:ja NetEase Cloud Music Beta
 // @type source
-// @version 2.1.0
+// @version 2.3.0
 // @minHost 0.8.0
 // @permissions network, storage
-// @hosts music.163.com, interface.music.163.com, interface3.music.163.com, api2.music.163.com, nosup-hz1.127.net, 163cn.tv
+// @hosts music.163.com, interface.music.163.com, interface3.music.163.com, api2.music.163.com, 127.net, 163cn.tv
 // @playbackSession vip
 // @author NEKOPLAY
 // @desc 网易云音源 Beta：EAPI/WEAPI 双通道、Batch 合并、新版搜索、全量 1.8 能力、独立 VIP 播放会话与凭据迁移
@@ -16,6 +16,7 @@
 // @details Batch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级
 // @details 完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段
 // @details 补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移
+// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @details:en Dual-channel EAPI + WEAPI transport with multi-host failover and batch request merging
 // @details:en Upgraded search, comments, toplists, artist, radio, lyrics, and song wiki endpoints
@@ -1079,6 +1080,61 @@ nk.register({
       off += a.length;
     }
     return out;
+  },
+
+  // ---------- 尝鲜功能 ----------
+  // 返回格式和正式版 netease.js 里的同名入口一致
+  /** 账号最近播放：手机、电脑、网页上听过的都算，新的在前 */
+  async recentPlays(limit) {
+    const j = await api('play-record/song/list', { limit: Math.max(1, Math.min(Number(limit) || 100, 300)) });
+    return ((j.data || {}).list || []).map((x) => {
+      const s = x.data || x.song || {};
+      if (!s.id) return null;
+      const m = x.multiTerminalInfo || {};
+      return Object.assign(song(s), { playedAt: Number(x.playTime) || 0, device: m.osText || m.os || '' });
+    }).filter(Boolean);
+  },
+  /** 副歌起止（毫秒），没有就是空数组 */
+  async songChorus(id) {
+    const j = await api('song/chorus', { ids: JSON.stringify([Number(id)]) });
+    return (j.chorus || j.data || []).filter((o) => String(o.id) === String(id) && o.startTime >= 0).map((o) => ({ start: o.startTime, end: o.endTime || 0 }));
+  },
+  /** 动态封面：没声音的短视频，没有就是 null */
+  async dynamicCover(id) {
+    const u = ((await api('songplay/dynamic-cover', { songId: Number(id) })).data || {}).videoPlayUrl;
+    return u ? { url: u.replace(/^http:/, 'https:') } : null;
+  },
+  /** 把一首本机的歌传到云盘；file 是宿主给的 {handle, name, ext, mime, size, md5, title, artist, album, bitrate}，文件内容由宿主按 handle 发出，不经过脚本 */
+  async cloudUpload(file) {
+    if (!loggedIn()) throw new Error('请先登录网易云');
+    // 登记和发布会写云盘，只走一个通道，免得换通道重发时登记两遍
+    const one = { channel: 'eapi' };
+    const bitrate = String(file.bitrate || 999000), bucket = 'jd-musicrep-privatecloud-audio-public';
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const chk = await api('cloud/upload/check', { bitrate, ext: '', length: file.size, md5: file.md5, songId: '0', version: 1 }, one)
+      .catch((e) => { throw e.apiCode === 301 ? new Error('请先登录网易云') : e; });
+    const tok = (await api('nos/token/alloc', { bucket, ext: file.ext, filename: base.replace(/\s/g, '').replace(/\./g, '_') || 'unknown', local: false, nos_product: 3, type: 'audio', md5: file.md5 })).result || {};
+    if (!tok.resourceId) throw new Error('没有拿到上传凭证');
+    if (chk.needUpload) {
+      if (!tok.objectKey || !tok.token) throw new Error('没有拿到上传凭证');
+      const l = await nk.http({ url: 'https://wanproxy.127.net/lbs?version=1.0&bucketname=' + bucket });
+      let nodes = []; try { nodes = l.json().upload || []; } catch (e) { /* 下面统一报 */ }
+      if (!nodes.length) throw new Error('没有拿到上传服务器地址');
+      // 文件头的 @hosts 只放行 127.net，给的全是 IP 地址时传不了
+      const node = nodes.find((n) => /^https?:\/\/([\w-]+\.)+127\.net(:\d+)?$/i.test(n));
+      if (!node) throw new Error('这次分到的上传服务器 Beta 不能访问，请用正式版网易云插件上传');
+      const up = await nk.http({
+        method: 'POST', url: node + '/' + bucket + '/' + tok.objectKey.replace(/\//g, '%2F') + '?offset=0&complete=true&version=1.0',
+        headers: { 'x-nos-token': tok.token, 'Content-MD5': file.md5, 'Content-Type': file.mime || 'audio/mpeg' }, bodyFile: file.handle, timeout: 300,
+      });
+      if (up.status !== 200) throw new Error('文件上传失败（' + up.status + '）');
+    }
+    const info = await api('upload/cloud/info/v2', {
+      md5: file.md5, songid: chk.songId, filename: file.name, song: file.title || base, album: file.album || '未知专辑', artist: file.artist || '未知艺术家', bitrate, resourceId: tok.resourceId,
+    }, one);
+    await api('cloud/pub/v2', { songid: info.songId }, one);
+    // existed：网易云已经有这个文件，没有真的传
+    return { id: String(info.songId || ''), existed: !chk.needUpload };
   },
 
   /** 0.8.x 逐账号凭据迁移（accounts.migrate） */
