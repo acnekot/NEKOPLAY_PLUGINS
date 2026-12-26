@@ -244,15 +244,15 @@
       "id": "netease_beta",
       "name": "网易云音乐 Beta",
       "type": "source",
-      "version": "2.0.0",
+      "version": "2.2.0",
       "author": "NEKOPLAY",
       "desc": "网易云音源 Beta：EAPI/WEAPI 双通道、Batch 合并、新版搜索、全量 1.8 能力、独立 VIP 播放会话与凭据迁移",
       "minHost": "0.8.0",
       "permissions": "network, storage",
       "url": "netease_beta.js",
-      "sha256": "516e3be4758f090d074b53da76963419978f0d056c81c021b613bb5a229b6e21",
+      "sha256": "1f9d72fce5cb9b05786a26f3dfdb2967165517a4757cb7a325310436b2940f0f",
       "api": 4,
-      "details": "EAPI（interface.music.163.com）+ WEAPI 双通道自动切换与多节点容灾，可手动切换通道与刷新登录态\nBatch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级\n完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段\n补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移",
+      "details": "EAPI（interface.music.163.com）+ WEAPI 双通道自动切换与多节点容灾，可手动切换通道与刷新登录态\nBatch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级\n完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段\n补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移\n尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）",
       "screenshots": [
         "screenshots/netease-1.jpg"
       ],
