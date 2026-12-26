@@ -35,6 +35,7 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
    - `// @screenshots screenshots/xxx-1.jpg, screenshots/xxx-2.jpg`（可选，相对本仓库根目录，建议 1600×1000）
    - `// @api 1 | 2 | 3 | 4`（新插件请用 4，接口说明见本体仓库 `docs/plugin-api.md`；浮窗、桌面歌词样式这类画面插件见 `docs/plugin-api-v4.md`）
    - `// @background true`（可选，常驻插件：App 启动时就运行，用于定时任务）
+   - `// @labs true`（可选，还在试的功能：开关写在 `labs` 设置分区，用户没装时「设置 → 尝鲜功能」里也会列出来）
 2. 注册入口：音源插件使用 `nk.register({...})`，功能插件使用 `nk.registerFeature({...})`，页面插件使用 `nk.registerPage({...})`，动效插件使用 `nk.registerMotion({...})`，仪表插件使用 `nk.registerMeters({...})`。新能力先用 `nk.host.has('能力名')` 探测，旧版本体上退回旧写法或提示更新。
    - 画面插件可以参考 `now_playing_card.js`（独立浮窗的最小示例，不需要读取播放状态的权限）和 `qq_desktop_lyric.js`（桌面歌词样式）。
 3. 修改脚本或版本号后，务必执行以下命令刷新订阅索引（会写入每个脚本的 SHA-256，客户端下载后核对）：

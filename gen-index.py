@@ -36,6 +36,9 @@ for f in sorted(os.listdir(here)):
     it['sha256'] = hashlib.sha256(open(os.path.join(here, f), 'rb').read()).hexdigest()
     if meta.get('api', '').isdigit():
         it['api'] = int(meta['api'])
+    # @labs true：开关在 设置 → 尝鲜功能 里的插件，没装时那一页也列出来
+    if meta.get('labs', '').lower() == 'true':
+        it['labs'] = True
     if details:
         it['details'] = '\n'.join(details)
     shots = [s.strip() for s in meta.get('screenshots', '').split(',') if s.strip()]

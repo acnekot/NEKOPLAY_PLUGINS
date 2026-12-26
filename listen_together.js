@@ -8,6 +8,7 @@
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot, events.on
 // @permissions storage, player.control
+// @labs true
 // @author NEKOPLAY
 // @desc 用网易云的「一起听」和朋友同步听歌：自己开房间，或者进朋友的房间
 // @desc:en Listen in sync with a friend through NetEase's Listen Together: host a room or join one
