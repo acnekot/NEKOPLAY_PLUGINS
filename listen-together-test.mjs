@@ -55,7 +55,8 @@ class Server {
   }
   async http(o) {
     await this.clock.sleep(80);
-    if (this.down) throw new Error('网络错误：连不上');
+    if (this.hang) return new Promise(() => {});
+    if (this.down) throw new Error(this.down === true ? '网络错误：Unable to resolve host "music.163.com": No address associated with hostname' : this.down);
     const q = this.open(o);
     if (q.loc) return this.res(302, '', { location: [q.loc] });
     const op = q.path.replace('/api/listen/together/', '');
@@ -165,7 +166,7 @@ class Player {
   slotOp(c) {
     const fail = (reason) => ({ ok: false, reason, message: reason });
     if (c.op === 'openQueue') {
-      if (this.slot) return { ok: true };
+      if (this.slot) { this.slot.locked = !!c.locked; if (!this.slot.active && c.use !== false) this.use(true); return { ok: true }; }
       this.slot = { active: true, locked: !!c.locked, seeded: c.from === 'current' };
       this.parked = this.capture(false); if (c.from !== 'current') this.adopt({ queue: [], index: -1, pos: 0, mode: 'loop_all' }, false);
       return { ok: true };
@@ -178,6 +179,7 @@ class Player {
     }
     if (c.op === 'leaveQueue') { if (this.slot) this.use(false, c.play); return { ok: true }; }
     if (!this.slot) return fail('closed');
+    if (c.op === 'queueStatus') { assert.ok(!c.tone || (['ok', 'busy', 'bad'].includes(c.tone) && c.text)); this.slot.status = c.tone ? { tone: c.tone, text: c.text, live: !!c.live } : null; return { ok: true }; }
     if (this.slot.active) return null;
     const p = this.away(), q = p.queue, items = this.view({}).items, fix = (l) => l.map((t) => ({ source: 'netease', ...t }));
     if (!['play', 'pause', 'seek'].includes(c.op)) this.parkedRev = (this.parkedRev || 0) + 1;
@@ -232,7 +234,7 @@ class App {
       const { clock, server } = this, store = this.stores[id], app = this, perms = id !== 'listen_together' ? ['network'] : ['player'];
       const need = (p) => { if (!perms.includes(p)) throw new Error(id + ' 没有 ' + p + ' 权限'); };
       const FakeDate = class extends Date { constructor(...a) { a.length ? super(...a) : super(clock.now); } static now() { return clock.now; } };
-      const has = () => true;
+      const has = (n) => !(app.old && ['player.queues@2', 'nodes.status'].includes(n));
       const nk = {
         http: async (o) => { need('network'); const r = await server.http(o); return { ...r, header: (n) => (r.headers[n] || [])[0], json: () => JSON.parse(r.body) }; },
         md5: (s) => crypto.createHash('md5').update(s).digest('hex'),
@@ -258,6 +260,8 @@ class App {
   async act(a, value) { const p = this.ui.onAction(a, { value }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
   text() { const out = []; const walk = (n) => { if (n.text) out.push(n.text); if (n.title) out.push(n.title); if (n.label) out.push(n.label); (n.children || []).forEach(walk); }; walk(JSON.parse(JSON.stringify(this.ui.render()))); return out.join('\n'); }
   play(ids, i = 0) { this.player.pick(ids.map((id) => track(id, this.ncm)), i); }
+  get lamp() { const s = this.player.slot && this.player.slot.status; return s ? s.tone + (s.live ? '' : '!') : ''; }
+  life(type, x) { this.ui.onLifecycle({ type, ...x }); }
   get now() { return { id: this.player.track && this.player.track.id.replace(/^@netease_beta:/, ''), playing: this.player.playing, pos: this.player.position }; }
 }
 const track = (id, source = 'netease') => ({ id: source === 'netease_beta' ? '@netease_beta:' + id : String(id), title: '歌' + id, artist: '歌手', album: '专辑', duration: 60_000, cover: '', source });
@@ -349,11 +353,62 @@ tests['跟听：自己按暂停就不抢，再按播放接着跟'] = async () =>
   B.player.use(true); await clock.run(8000); near(A, B, '切回一起听');
   B.player.next(); await clock.run(6000); assert.match(B.text(), /你在放别的/); await B.act('follow'); await clock.run(8000); near(A, B, '点「接着跟」');
 };
-tests['断网：两边都能自己恢复'] = async () => {
+tests['断网：灯变红说明原因，歌照常放，恢复后自己对齐'] = async () => {
   const { clock, server, A, B } = await setup('nested');
-  server.down = true; await clock.run(20_000); assert.match(A.text(), /重连中/); assert.match(B.text(), /重连中/);
-  A.player.load(3, true); await clock.run(5000);
-  server.down = false; await clock.run(45_000); near(A, B, '恢复以后'); assert.match(A.text(), /房间开着/); assert.match(B.text(), /正在跟着听/);
+  for (const x of [A, B]) { assert.equal(x.lamp, 'ok'); assert.match(x.text(), /在线/); }
+  const loads = B.player.loads; server.down = true; await clock.run(20_000);
+  for (const x of [A, B]) {
+    assert.equal(x.lamp, 'bad'); assert.match(x.text(), /掉线/); assert.match(x.text(), /连不上网易云，请检查网络或 VPN/); assert.match(x.text(), /歌照常放/);
+    assert.doesNotMatch(x.text(), /resolve|hostname/i, '页面上不放英文原文'); assert.ok(x.now.playing, '掉线不停');
+  }
+  assert.equal(B.player.loads, loads); await B.act('diag'); assert.match(B.copied, /掉线 网络错误：Unable to resolve host/, '原文在排查信息里');
+  await clock.run(60_000); assert.ok(A.now.playing && B.now.playing); assert.equal(A.now.id, '501', '到头接着放下一首'); assert.equal(B.now.id, '501', '跟听的一方也接着放');
+  A.player.load(3, true); await clock.run(5000); assert.equal(B.now.id, '501');
+  server.down = false; await clock.run(25_000); near(A, B, '恢复以后'); assert.equal(B.now.id, '503');
+  for (const x of [A, B]) assert.equal(x.lamp, 'ok'); assert.match(A.text(), /房间开着/); assert.match(B.text(), /正在跟着听/);
+};
+tests['先黄后红：断一下只算连接中'] = async () => {
+  const { clock, server, A } = await setup('nested', { join: false }); const seen = [];
+  const watch = clock.set(() => { if (seen.at(-1) !== A.lamp) seen.push(A.lamp); }, 50, 50);
+  server.down = true; await clock.run(6500); server.down = false; await clock.run(4000); assert.ok(['ok,busy,ok', 'ok,busy,bad,ok'].includes(seen.join()), seen.join());
+  server.down = true; await clock.run(15_000); assert.equal(seen.at(-2) + seen.at(-1), 'busybad'); clock.clear(watch);
+};
+tests['掉线时跟听的一方自己按了暂停：连上以后不给他放起来'] = async () => {
+  const { clock, server, A, B } = await setup('nested');
+  server.down = true; await clock.run(10_000); B.player.toggle(); await clock.run(5000); server.down = false; await clock.run(25_000);
+  assert.equal(B.lamp, 'ok'); assert.equal(B.now.playing, false); assert.match(B.text(), /你按了暂停/); B.player.toggle(); await clock.run(8000); near(A, B, '再按播放');
+};
+tests['回到前台、网络恢复：不等退避，马上重连'] = async () => {
+  const { clock, server, A, B } = await setup('nested');
+  server.down = true; A.life('background'); A.life('network', { online: false, kind: 'none', blocked: true }); await clock.run(300);
+  assert.equal(A.lamp, 'bad'); assert.match(A.text(), /系统在后台断开了网络/); await clock.run(60_000); assert.match(A.text(), /系统在后台断开了网络/); assert.ok(A.now.playing);
+  server.down = false; A.life('foreground'); await clock.run(50); assert.equal(A.lamp, 'busy'); await clock.run(900); assert.equal(A.lamp, 'ok', '一秒内连上');
+  await A.act('diag'); assert.match(A.copied, /进后台[\s\S]*被系统断开[\s\S]*回到前台[\s\S]*在线/);
+  // 请求卡住不回：网络一换就丢掉它重新连；一直不换也有时限
+  await clock.run(20_000); server.hang = true; await clock.run(16_000); assert.notEqual(B.lamp, 'ok', '卡住不能一直亮绿灯');
+  await clock.run(12_000); assert.equal(B.lamp, 'bad'); assert.match(B.text(), /没有回应/); server.hang = false; B.life('network', { online: true, kind: 'wifi' }); await clock.run(1500); assert.equal(B.lamp, 'ok');
+  const n = server.commands(1001).length; A.life('network', { online: true, kind: 'cellular' }); A.life('foreground'); await clock.run(3000); assert.equal(A.lamp, 'ok'); assert.ok(server.commands(1001).length <= n + 1);
+};
+tests['掉线期间房间被关了：说清楚，不再重试，歌接着放，自己切回去'] = async () => {
+  const { clock, server, A, B } = await setup('nested', { join: false }); B.play([650, 651], 1); await clock.run(3000); await B.act('join', A.copied); await clock.run(6000);
+  server.down = true; await clock.run(20_000); server.room = null; server.down = false; await clock.run(20_000);
+  for (const x of [A, B]) { assert.match(x.text(), /房间已经结束，这份列表接着放/); assert.ok(x.now.playing, '不停'); assert.equal(x.lamp, '', '灯灭了，后台也不用再保持'); assert.equal(x.player.slot.locked, false); }
+  const n = server.calls.length; await clock.run(60_000); assert.equal(server.calls.length, n, '不再请求');
+  await B.act('mine'); await clock.run(2000); assert.equal(B.now.id, '651'); assert.ok(B.now.playing); assert.equal(B.player.slot, null);
+  const id = A.now.id, loads = A.player.loads; await A.act('mine'); await clock.run(1000); assert.equal(A.player.slot, null); assert.equal(A.now.id, id); assert.ok(A.now.playing); assert.equal(A.player.loads, loads, '同一首接着放，声音不断'); assert.doesNotMatch(A.text(), /结束/);
+  // 用户自己点标签切走，也一样收掉
+  A.play([500, 501]); await clock.run(1000); await A.act('create'); await clock.run(1000); server.room = null; await clock.run(20_000); assert.match(A.text(), /接着放/); A.player.use(false); await clock.run(1000); assert.equal(A.player.slot, null);
+};
+tests['登录失效、网易云拒绝：写明原因；房间接口一直不认就当房间没了'] = async () => {
+  const { clock, server, A } = await setup('nested', { join: false });
+  server.bad = () => ({ code: 301, message: '需要登录' }); await clock.run(8000); assert.equal(A.lamp, 'bad'); assert.match(A.text(), /登录失效/); assert.ok(A.now.playing);
+  server.bad = null; await clock.run(35_000); assert.equal(A.lamp, 'ok');
+  server.bad = (op) => (op === 'status/get' ? { code: 200, data: {} } : { code: 404, message: '房间不存在' }); await clock.run(12_000); assert.equal(server.room !== null, true); await clock.run(20_000);
+  assert.match(A.text(), /房间已经结束/); assert.ok(A.now.playing);
+};
+tests['旧版本体没有状态灯：页面照样写明'] = async () => {
+  const clock = new Clock(), server = new Server(clock), A = new App(clock, server, 'tokA'); A.old = true; A.restart(); A.play([500]); await clock.run(1000); await A.act('create'); await clock.run(1000);
+  assert.match(A.text(), /● 在线/); assert.equal(A.lamp, ''); server.down = true; await clock.run(15_000); assert.match(A.text(), /● 掉线/);
 };
 tests['重开应用：回到上次的房间'] = async () => {
   const { clock, server, A, B } = await setup('nested');
