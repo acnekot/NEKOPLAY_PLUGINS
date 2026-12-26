@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 一起听的两端联调测试：假的网易云服务 + 两台假的 NEKOPLAY（播放器按本体 Engine / PlayerCommands 的规则模拟），
-// 各自装真的 netease.js 和 listen_together.js，用虚拟时钟跑，不联网、不等真实时间。
+// 各自装真的 netease.js、netease_beta.js 和 listen_together.js，用虚拟时钟跑，不联网、不等真实时间。
 //
 // 假服务的返回格式：roomInfo.roomId、inRoom、roomUsers、playlist.displayList.result 来自开源项目 NeteaseCloudMusicApi 的示例页；
 // playCommand 是推测的（没有真账号核对过），所以下面用几种写法各跑一遍，还有完全没有这个字段的情况。
@@ -10,8 +10,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const src = (f) => fs.readFileSync(new URL('./' + f, import.meta.url), 'utf8');
-const SCRIPTS = { netease: src('netease.js'), listen_together: src('listen_together.js') };
-const VERSION = (s) => /@version\s+(\S+)/.exec(s)[1];
+const SCRIPTS = { netease: src('netease.js'), netease_beta: src('netease_beta.js'), listen_together: src('listen_together.js') };
 
 // ---------- 虚拟时钟 ----------
 class Clock {
@@ -48,7 +47,7 @@ class Server {
       assert.match(form.params, /^[0-9A-F]+$/);
       const [p, json, sum] = (d.update(form.params, 'hex', 'utf8') + d.final('utf8')).split('-36cd479b6b5-');
       assert.equal(p, '/api/' + path.slice(6)); assert.equal(sum, crypto.createHash('md5').update(`nobody${p}use${json}md5forencrypt`).digest('hex'));
-      const body = JSON.parse(json); assert.equal(body.header.os, 'pc'); assert.ok(body.header.deviceId);
+      const body = JSON.parse(json), head = typeof body.header === 'string' ? JSON.parse(body.header) : body.header; assert.ok(head.os && head.deviceId);
       return { path: p, body, user };
     }
     const de = (t, k) => { const d = crypto.createDecipheriv('aes-128-cbc', k, '0102030405060708'); return d.update(t, 'base64', 'utf8') + d.final('utf8'); };
@@ -161,16 +160,17 @@ class Player {
 
 // ---------- 一台装了两个插件的 NEKOPLAY ----------
 class App {
-  constructor(clock, server, token) {
-    Object.assign(this, { clock, server, regs: {}, subs: {}, copied: '', opens: [], confirm: true, stores: { netease: new Map(), listen_together: new Map() } });
+  /** [ncm]：在哪个音源插件里登录 */
+  constructor(clock, server, token, ncm = 'netease') {
+    Object.assign(this, { clock, server, ncm, regs: {}, subs: {}, copied: '', opens: [], confirm: true, stores: { netease: new Map(), netease_beta: new Map(), listen_together: new Map() } });
     this.player = new Player(clock, () => (this.subs.onPlayerChange || []).slice().forEach((f) => f({})));
-    if (token) this.stores.netease.set('cookie', JSON.stringify('MUSIC_U=' + token + '; __csrf=abc'));
+    if (token) this.stores[ncm].set('cookie', JSON.stringify('MUSIC_U=' + token + '; __csrf=abc'));
     this.boot();
   }
   boot() {
     this.subs = {}; this.timers = new Set();
-    for (const id of ['netease', 'listen_together']) {
-      const { clock, server } = this, store = this.stores[id], app = this, perms = id === 'netease' ? ['network'] : ['player'];
+    for (const id of Object.keys(SCRIPTS)) {
+      const { clock, server } = this, store = this.stores[id], app = this, perms = id !== 'listen_together' ? ['network'] : ['player'];
       const need = (p) => { if (!perms.includes(p)) throw new Error(id + ' 没有 ' + p + ' 权限'); };
       const FakeDate = class extends Date { constructor(...a) { a.length ? super(...a) : super(clock.now); } static now() { return clock.now; } };
       const has = () => true;
@@ -180,7 +180,7 @@ class App {
         aes: ({ data, key, iv, mode }) => { const c = crypto.createCipheriv(mode === 'ecb' ? 'aes-128-ecb' : 'aes-128-cbc', key, mode === 'ecb' ? null : iv); return Buffer.concat([c.update(data, 'utf8'), c.final()]).toString('base64'); },
         store: { get: (k) => (store.has(k) ? JSON.parse(store.get(k)) : null), set: (k, v) => { v == null ? store.delete(k) : store.set(k, JSON.stringify(v)); } },
         player: { snapshot: (o) => { need('player'); return app.player.snapshot(o); }, execute: (c) => { need('player'); return app.player.execute(JSON.parse(JSON.stringify(c))); } },
-        bus: { peers: () => (app.regs.netease ? [{ id: 'netease', name: '网易云音乐', version: app.ncmVersion || VERSION(SCRIPTS.netease) }] : []),
+        bus: { peers: () => Object.keys(app.regs).filter((x) => x !== id && app.regs[x].onPluginMessage).map((x) => ({ id: x, name: x, version: '1' })),
           send: async (to, topic, data) => { assert.ok(JSON.stringify(data).length < 256 << 10); const r = await app.regs[to].onPluginMessage({ from: app.as || id, topic, data: JSON.parse(JSON.stringify(data)) }); const out = r === undefined ? null : JSON.parse(JSON.stringify(r)); assert.ok(!/tok[AB]|MUSIC_U|csrf/.test(JSON.stringify(out)), '登录信息不能出网易云插件'); return out; } },
         ui: { refresh() {}, toast() {}, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
         on: (e, f) => { (this.subs[e] = this.subs[e] || []).push(f); }, off: (e, f) => { this.subs[e] = (this.subs[e] || []).filter((x) => x !== f); },
@@ -196,14 +196,14 @@ class App {
   get ui() { return this.regs.listen_together; }
   async act(a, value) { const p = this.ui.onAction(a, { value }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
   text() { const out = []; const walk = (n) => { if (n.text) out.push(n.text); if (n.title) out.push(n.title); if (n.label) out.push(n.label); (n.children || []).forEach(walk); }; walk(JSON.parse(JSON.stringify(this.ui.render()))); return out.join('\n'); }
-  play(ids, i = 0) { this.player.put(ids.map((id) => track(id)), i); this.player.load(i, true); }
-  get now() { return { id: this.player.track && this.player.track.id, playing: this.player.playing, pos: this.player.position }; }
+  play(ids, i = 0) { this.player.put(ids.map((id) => track(id, this.ncm)), i); this.player.load(i, true); }
+  get now() { return { id: this.player.track && this.player.track.id.replace(/^@netease_beta:/, ''), playing: this.player.playing, pos: this.player.position }; }
 }
-const track = (id, source = 'netease') => ({ id: String(id), title: '歌' + id, artist: '歌手', album: '专辑', duration: 60_000, cover: '', source });
+const track = (id, source = 'netease') => ({ id: source === 'netease_beta' ? '@netease_beta:' + id : String(id), title: '歌' + id, artist: '歌手', album: '专辑', duration: 60_000, cover: '', source });
 const near = (a, b, what, max = 2000) => { assert.equal(a.now.id, b.now.id, what + '：同一首歌'); assert.equal(a.now.playing, b.now.playing, what + '：都在放 / 都停着'); assert.ok(Math.abs(a.now.pos - b.now.pos) < max, `${what}：进度差 ${a.now.pos - b.now.pos}ms`); };
 
-async function setup(shape, { join = true } = {}) {
-  const clock = new Clock(), server = new Server(clock, shape), A = new App(clock, server, 'tokA'), B = new App(clock, server, 'tokB');
+async function setup(shape, { join = true, a = 'netease', b = 'netease' } = {}) {
+  const clock = new Clock(), server = new Server(clock, shape), A = new App(clock, server, 'tokA', a), B = new App(clock, server, 'tokB', b);
   A.play([500, 501, 502, 503]); await clock.run(3000);
   assert.match((await A.act('create')).toast, /房间开好了/);
   await A.act('copy');
@@ -228,6 +228,16 @@ for (const shape of ['nested', 'string', 'notime']) tests[`跟听：换歌、暂
   await clock.run(90_000); near(A, B, '自然放完、连着放下去', slack);
   assert.equal(server.commands(2002).length, 0, '跟听的一方不发播放指令，不会形成循环');
   assert.ok(B.text().includes('正在跟着听'), B.text());
+};
+for (const [a, b] of [['netease_beta', 'netease'], ['netease', 'netease_beta']]) tests[`音源插件可以不一样：房主 ${a}，跟听 ${b}`] = async () => {
+  const { clock, server, A, B } = await setup('nested', { a, b }); near(A, B, '进房');
+  assert.equal(B.player.track.source, b); assert.deepEqual(server.room.list, ['500', '501', '502', '503'], '发出去的是网易云的歌曲号');
+  A.player.load(3, true); await clock.run(8000); near(A, B, '换歌'); B.restart(); await B.act('resume'); await clock.run(8000); near(A, B, '重开后还用原来那个插件');
+};
+tests['设置里关掉：退出房间'] = async () => {
+  const { clock, server, A } = await setup('nested', { join: false });
+  assert.equal([...A.ui.settings].map((x) => x.section + ' ' + x.type + ' ' + x.default).join(), 'labs switch false');
+  await A.act('enable', true); assert.ok(server.room); await A.act('enable', false); await clock.run(500); assert.equal(server.room, null);
 };
 tests['房主：发出去的指令和次数合理，换歌缓冲完再报'] = async () => {
   const { clock, server, A } = await setup('nested', { join: false });
@@ -312,8 +322,8 @@ tests['邀请：短链接、手打、写错、自己的邀请'] = async () => {
 tests['还不能用时说明原因'] = async () => {
   const clock = new Clock(), server = new Server(clock), A = new App(clock, server, null);
   assert.match((await A.act('create')).toast, /登录/);
-  A.ncmVersion = '1.8.0'; assert.match(A.text(), /更新到 1\.9\.0/); A.ncmVersion = null;
-  const reg = A.regs.netease; delete A.regs.netease; assert.match(A.text(), /先安装/); A.regs.netease = reg;
+  const regs = { ...A.regs }; for (const id of ['netease', 'netease_beta']) delete A.regs[id];
+  assert.match(A.text(), /先安装/); assert.match((await A.act('create')).toast, /更新到最新版/); Object.assign(A.regs, regs);
   A.stores.netease.set('cookie', JSON.stringify('MUSIC_U=tokA')); assert.match((await A.act('create')).toast, /先放一首/);
   A.play([1], 0); A.player.queue = [track('local:1', 'local')]; assert.match((await A.act('create')).toast, /先放一首/);
   A.play([500]); await clock.run(1000); server.bad = (op) => op === 'room/create' && { code: -462, message: 'x' }; assert.match((await A.act('create')).toast, /风控/);

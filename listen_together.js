@@ -16,13 +16,14 @@
 // @details 开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制
 // @details 进朋友的房间：粘贴邀请链接，播放列表换成房间里的，跟着对方放；自己按暂停就先不跟，随时可以接着跟
 // @details 只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制
-// @details 需要新版「网易云音乐」插件（1.9.0 起）并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网
+// @details 装好后在「设置 → 尝鲜功能」打开，侧栏（手机在曲库页）就有入口
+// @details 需要「网易云音乐」1.9.0 或「网易云音乐 Beta」2.1.0 以上并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网
 
 if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.execute')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和带回执的播放命令');
 
 const VERSION = '0.1.0';
-const NCM = 'netease';
-const MIN_NCM = '1.9.0';
+/** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
+const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
 const LIST_MAX = 500;
 const LIST_BEFORE = 100;
@@ -31,6 +32,7 @@ const PULL_GUEST = 3000, PULL_HOST = 5000, BEAT = 15000, IDLE_X = 3, IDLE_AFTER 
 /** 进度差多少才重新对齐：房主上报、跟听收到新指令时、跟听平时 */
 const DRIFT_HOST = 2500, DRIFT_CMD = 1500, DRIFT_IDLE = 3000, SEEK_GAP = 8000;
 
+let via = SOURCES[0];   // 现在通过哪个音源插件说话
 let room = null;        // 正在的房间
 let busy = '';          // 正在做的事（开房、进房），按钮防连点
 let note = '';          // 房间结束、出错时留在首页的一句话
@@ -43,8 +45,8 @@ let shown = '';
 const obj = (x) => { if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return null; } } return x && typeof x === 'object' ? x : null; };
 const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return undefined; };
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
-const songKey = (t) => (t && t.source === NCM && /^\d+$/.test(String(t.id)) ? String(t.id) : '');
-const older = (a, b) => { const x = String(a || '0').split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
+/** 网易云的歌曲号；别的来源返回空。正式版的歌在本体里没有前缀，Beta 的是「@netease_beta:号」 */
+const songKey = (t) => { if (!t || !SOURCES.includes(t.source)) return ''; const id = String(t.id).replace(/^@\w+:/, ''); return /^\d+$/.test(id) ? id : ''; };
 const lite = () => nk.player.snapshot({ queue: false });
 const run = (cmd) => nk.player.execute(cmd);
 const title = (t) => (t && t.title ? '「' + t.title + '」' : '这首歌');
@@ -72,7 +74,7 @@ function remember(op, r) {
 /** 调网易云插件转发的接口；没拿到结果或接口报错都抛错，e.code 是网易云的返回码 */
 async function call(op, data) {
   let r;
-  try { r = await nk.bus.send(NCM, op, data || {}); } catch (e) { log.push({ op, line: JSON.stringify({ op, error: String(e.message || e) }), at: new Date().toISOString().slice(11, 19) }); log = log.slice(-16); throw e; }
+  try { r = await nk.bus.send(via, op, data || {}); } catch (e) { log.push({ op, line: JSON.stringify({ op, error: String(e.message || e) }), at: new Date().toISOString().slice(11, 19) }); log = log.slice(-16); throw e; }
   remember(op, r);
   if (!r) throw new Error('网易云没有回应');
   // 响应头里的时间只精确到秒，补半秒
@@ -81,13 +83,9 @@ async function call(op, data) {
   return r.data || {};
 }
 
-/** 网易云插件能不能用；不能用时返回给用户看的原因 */
-function ncmProblem() {
-  const p = nk.bus.peers().find((x) => x.id === NCM);
-  if (!p) return '先安装并打开「网易云音乐」插件，已经装了就更新到 ' + MIN_NCM + ' 以上';
-  if (older(p.version, MIN_NCM)) return '「网易云音乐」插件要更新到 ' + MIN_NCM + ' 以上，现在是 ' + p.version;
-  return '';
-}
+/** 装着哪些能转发的音源插件：太旧的没有接收消息的函数，不会出现在这里 */
+const peers = () => nk.bus.peers().map((p) => p.id).filter((id) => SOURCES.includes(id));
+const NEED = '先安装「网易云音乐」插件，已经装了就更新到最新版';
 
 // ---------- 读接口返回 ----------
 // 开源项目里只能确认 data.roomInfo.roomId、data.inRoom、data.roomInfo.roomUsers 和 data.playlist.displayList.result；
@@ -140,14 +138,14 @@ async function readInvite(text) {
   const hit = parse(raw); if (hit) return hit;
   const pair = /^([\w-]{6,})[\s,，]+(\d{4,})$/.exec(raw); if (pair) return { roomId: pair[1], inviterId: pair[2] };
   const url = (/https?:\/\/(?:[\w-]+\.)*(?:163cn\.tv|music\.163\.com)[^\s"'<>，。）)]*/i.exec(raw) || [])[0];
-  if (url) { const to = parse(String(await nk.bus.send(NCM, 'link', { url }) || '')); if (to) return to; }
+  if (url) { const to = parse(String(await nk.bus.send(via, 'link', { url }) || '')); if (to) return to; }
   throw new Error('这段文字里没有认出一起听的邀请');
 }
 const inviteUrl = () => 'https://st.music.163.com/listen-together/share/?songId=' + encodeURIComponent((room.last && room.last.id) || (room.cmd && room.cmd.songId) || '')
   + '&roomId=' + encodeURIComponent(room.roomId) + '&inviterId=' + encodeURIComponent(room.me);
 
 // ---------- 房间开始 / 结束 ----------
-const saveRoom = () => nk.store.set('room', room ? { role: room.role, roomId: room.roomId, inviterId: room.inviterId, me: room.me, seq: room.seq } : null);
+const saveRoom = () => nk.store.set('room', room ? { via, role: room.role, roomId: room.roomId, inviterId: room.inviterId, me: room.me, seq: room.seq } : null);
 const friendOn = () => nk.store.get('friend') !== false;
 
 function openRoom(role, roomId, inviterId, me, seq) {
@@ -177,11 +175,15 @@ async function guard(what, fn) {
   busy = what; nk.ui.refresh();
   try { return (await fn()) || {}; } catch (e) { return { toast: what + '没成功：' + (e.message || e) }; } finally { busy = ''; nk.ui.refresh(); }
 }
-async function whoami() {
-  const bad = ncmProblem(); if (bad) throw new Error(bad);
-  const a = await nk.bus.send(NCM, 'me', {});
-  if (!a || !a.uid) throw new Error('先在「网易云音乐」插件里登录');
-  return a;
+/** 挑一个登录着的音源插件，返回登录的账号 */
+async function whoami(prefer) {
+  const all = peers(); if (!all.length) throw new Error(NEED);
+  const now = lite().track, first = prefer || (now && now.source);
+  for (const id of all.sort((a, b) => (b === first) - (a === first))) {
+    const a = await nk.bus.send(id, 'me', {});
+    if (a && a.uid) { via = id; return a; }
+  }
+  throw new Error('先在「网易云音乐」插件里登录');
 }
 
 async function create() {
@@ -220,7 +222,7 @@ async function leave() {
 /** 重开应用后：上次的房间还在就接着用 */
 async function resume() {
   const old = nk.store.get('room'); if (!old) return {};
-  const me = await whoami();
+  const me = await whoami(old.via);
   const s = readRoom(await call('status'));
   if (me.uid !== old.me || s.inRoom === false || (s.roomId && s.roomId !== old.roomId)) { nk.store.set('room', null); return { toast: '上次的房间已经结束了' }; }
   openRoom(old.role, old.roomId, old.inviterId, old.me, old.seq);
@@ -342,7 +344,10 @@ function targetPos(cmd, dur) {
   const p = cmd.progress + Math.max(0, Date.now() + (room ? room.skew : 0) - cmd.at);
   return dur > 0 && p > dur - 1000 ? -1 : p;   // -1：按时间对方早就放完这首了，说不准放到哪
 }
-async function songs(ids) { return ids.length ? (await nk.bus.send(NCM, 'songs', { ids })) || [] : []; }
+async function songs(ids) {
+  const l = ids.length ? (await nk.bus.send(via, 'songs', { ids })) || [] : [];
+  return l.map((t) => Object.assign({}, t, { id: via === SOURCES[0] ? String(t.id) : '@' + via + ':' + t.id, source: via }));
+}
 
 /** 把本机带到指令说的状态：放哪首、放还是停、放到哪 */
 async function apply(r, cmd) {
@@ -388,15 +393,15 @@ async function setList(r, ids, cmd) {
   const s = lite(), cur = songKey(s.track);
   r.quiet = Date.now() + 60000;
   try {
-    const at = tracks.findIndex((t) => String(t.id) === cur);
+    const at = tracks.findIndex((t) => songKey(t) === cur);
     if (!r.joined || (at < 0 && !cmd)) {
-      const i = cmd ? tracks.findIndex((t) => String(t.id) === cmd.songId) : 0;
+      const i = cmd ? tracks.findIndex((t) => songKey(t) === cmd.songId) : 0;
       const go = !!cmd && i >= 0 && cmd.playing;
       const pos = go || (cmd && i >= 0) ? Math.max(0, targetPos(cmd, tracks[i].duration)) : 0;
       const res = await run({ op: 'replace', tracks, index: Math.max(0, i), position: Math.round(pos), mode: 'loop_all', play: go, wait: true });
       if (room !== r) return;
       r.joined = true;
-      r.want = { id: String(tracks[Math.max(0, i)].id), playing: go };
+      r.want = { id: songKey(tracks[Math.max(0, i)]), playing: go };
       if (cmd && i >= 0 && !res.ok && res.reason !== 'superseded') { await missing(r, cmd, title(tracks[i]) + '本机放不了（可能要会员或没有版权），等对方换下一首'); r.key = cmd.key; }
     } else {
       const rest = at < 0 ? tracks : tracks.slice(at + 1).concat(tracks.slice(0, at));
@@ -459,7 +464,7 @@ const button = (t, action, primary) => ({ type: 'button', text: t, action, prima
 
 function page() {
   const v = view(), kids = [{ type: 'tag', text: 'TOGETHER' }];
-  const bad = room ? '' : ncmProblem();
+  const bad = room || peers().length ? '' : NEED;
   kids.push(text(v.state === 'idle' ? '一起听' : v.state, { size: 28, weight: 800 }));
   if (v.busy) kids.push(text('正在' + v.busy + '…', { tone: 'sub' }));
   if (!room) {
@@ -487,11 +492,15 @@ function page() {
 }
 
 nk.registerFeature({
+  // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后侧栏 / 曲库页才露出入口，关掉时顺便退出房间
+  settings: [{ section: 'labs', key: 'together', type: 'switch', title: '一起听', default: false, action: 'enable' }],
+  entries: [{ id: 'together', title: '一起听', icon: 'user', where: ['nav'], visibleWhen: '$store.together' }],
+
   render() { shown = JSON.stringify(view()); return { type: 'column', gap: 16, children: page() }; },
 
   async onAction(a, p) {
     switch (a) {
-      case 'open': return { open: 'plugin:listen_together', refresh: false };
+      case 'enable': return p && p.value === false && room ? guard('退出', leave) : { refresh: false };
       case 'plugins': return { open: 'plugins', refresh: false };
       case 'create': return guard('开房', create);
       case 'join': return guard('进房', () => join(p && p.value));
@@ -517,7 +526,7 @@ nk.registerFeature({
 
   async onLifecycle(e) {
     if (!room) return;
-    if (e.type === 'disable' || e.type === 'uninstall') { const r = room; closeRoom(''); await nk.bus.send(NCM, 'end', { roomId: r.roomId }); return; }
+    if (e.type === 'disable' || e.type === 'uninstall') { const r = room; closeRoom(''); await nk.bus.send(via, 'end', { roomId: r.roomId }); return; }
     if ((e.type === 'network' && e.online) || e.type === 'foreground') { room.retryAt = 0; room.pullAt = 0; await tick(); }
   },
 });

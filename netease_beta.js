@@ -3,10 +3,10 @@
 // @name:en NetEase Cloud Music Beta
 // @name:ja NetEase Cloud Music Beta
 // @type source
-// @version 2.0.0
+// @version 2.1.0
 // @minHost 0.8.0
 // @permissions network, storage
-// @hosts music.163.com, interface.music.163.com, interface3.music.163.com, api2.music.163.com, nosup-hz1.127.net
+// @hosts music.163.com, interface.music.163.com, interface3.music.163.com, api2.music.163.com, nosup-hz1.127.net, 163cn.tv
 // @playbackSession vip
 // @author NEKOPLAY
 // @desc 网易云音源 Beta：EAPI/WEAPI 双通道、Batch 合并、新版搜索、全量 1.8 能力、独立 VIP 播放会话与凭据迁移
@@ -16,6 +16,7 @@
 // @details Batch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级
 // @details 完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段
 // @details 补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移
+// @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @details:en Dual-channel EAPI + WEAPI transport with multi-host failover and batch request merging
 // @details:en Upgraded search, comments, toplists, artist, radio, lyrics, and song wiki endpoints
 // @details:en Includes all v1.8.0 features plus isolated VIP playback session, cross-device track verification, and encrypted account migration
@@ -220,7 +221,7 @@ async function rawEapi(path, data, opt) {
   try { j = r.json(); } catch (e) { throw new Error('网易云 EAPI 返回的不是 JSON（可能被风控）'); }
   const setCookie = r.headers['set-cookie'] || [];
   if (!isolated && o.cookie === undefined && setCookie.length) mergeSetCookie(setCookie, ck);
-  return { j, setCookie, channel: 'eapi', host };
+  return { j, setCookie, channel: 'eapi', host, date: r.header('date') };
 }
 
 async function rawWeapi(path, data, opt) {
@@ -522,7 +523,56 @@ async function fetchStream(id, quality, opt) {
 
 const weblog = (action, json) => api('feedback/weblog', { logs: JSON.stringify([{ action, json }]) });
 
+// ---------- 一起听 ----------
+// 和正式版 netease.js 里的同一段保持一致：只替「一起听」插件转发表里的接口，登录和加密在这里做，Cookie 不出这个插件
+const TOGETHER_PEER = 'listen_together';
+const TOGETHER = {
+  status: () => ['status/get', {}, true],
+  create: () => ['room/create', { refer: 'songplay_more' }],
+  check: (d) => ['room/check', { roomId: d.roomId }],
+  end: (d) => ['end/v2', { roomId: d.roomId }],
+  heartbeat: (d) => ['heartbeat', { roomId: d.roomId, songId: d.songId, playStatus: d.playStatus, progress: d.progress }],
+  accept: (d) => ['play/invitation/accept', { refer: 'inbox_invite', roomId: d.roomId, inviterId: d.inviterId }],
+  pull: (d) => ['sync/playlist/get', { roomId: d.roomId }],
+  command: (d) => ['play/command/report', { roomId: d.roomId, commandInfo: JSON.stringify({
+    commandType: d.commandType, progress: d.progress || 0, playStatus: d.playStatus, formerSongId: d.formerSongId || '-1', targetSongId: d.targetSongId, clientSeq: d.clientSeq }) }],
+  list: (d) => ['sync/list/command/report', { roomId: d.roomId, playlistParam: JSON.stringify({
+    commandType: 'REPLACE', version: [{ userId: d.userId, version: d.version }], anchorSongId: '', anchorPosition: -1, randomList: d.ids, displayList: d.ids }) }],
+};
+/** 转发一个接口：{ ok, code, message, data, now }，now 是响应头里的服务器时间（毫秒；拿不到是 0） */
+async function together(op, d) {
+  if (!loggedIn()) return { ok: false, code: 301, message: '请先登录网易云音乐', data: null, now: 0 };
+  const [path, body, web] = TOGETHER[op](d || {});
+  // 会改房间状态的请求不换通道重发，免得同一条指令发两遍
+  const { j, date } = await raw('listen/together/' + path, body, { channel: web ? 'weapi' : 'eapi' });
+  const code = Number(j.code === undefined ? 200 : j.code), t = Date.parse(date || '');
+  return { ok: code === 200, code, message: isRiskCode(code) ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now: t > 0 ? t : 0 };
+}
+/** 分享出来的短链接只看它跳到哪，不打开页面；只认网易自己的域名 */
+async function resolveShare(url) {
+  let u = String(url || '').replace(/^http:/i, 'https:');
+  for (let i = 0; i < 4; i++) {
+    if (!/^https:\/\/(?:[\w-]+\.)*(?:163cn\.tv|music\.163\.com)(?:[/?#]|$)/i.test(u) || /[?&#]roomId=/i.test(u)) break;
+    const r = await nk.http({ url: u, redirect: false, headers: { 'User-Agent': UA_WEB } });
+    const loc = r.header('location'); if (!loc) break;
+    u = /^https?:/i.test(loc) ? loc.replace(/^http:/i, 'https:') : u.replace(/^(https:\/\/[^/?#]+).*$/i, '$1') + loc;
+  }
+  return u;
+}
+
 nk.register({
+  // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
+  async onPluginMessage({ from, topic, data }) {
+    if (from !== TOGETHER_PEER) return null;
+    const d = data || {};
+    if (Object.prototype.hasOwnProperty.call(TOGETHER, topic)) return together(topic, d);
+    switch (topic) {
+      case 'me': { if (!loggedIn()) return null; const a = await this.account(); return a && { uid: a.uid, name: a.name }; }
+      case 'songs': return details((d.ids || []).map(String).filter((x) => /^\d+$/.test(x)).slice(0, 1000));
+      case 'link': return resolveShare(d.url);
+      default: return null;
+    }
+  },
   // 宿主媒体规则：封面 / 音频 / MV CDN 请求头与缩略图尺寸参数
   media: [
     {
