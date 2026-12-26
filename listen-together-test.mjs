@@ -386,12 +386,18 @@ for (const [a, b] of [['netease', 'netease'], ['netease_beta', 'netease'], ['net
   const read = async () => { let r; B.regs[b].messages('1001', 0, 30).then((x) => { r = JSON.parse(JSON.stringify(x)); }); await clock.run(1000); return r.items; };
   assert.match(A.text(), /私信邀请/); assert.equal((await A.act('invite')).toast, undefined, '取消了什么也不发'); assert.equal(server.mail.length, 0);
   assert.equal(A.composed.source, a); assert.ok(A.composed.text.includes(A.copied) && A.composed.text.length < 1000);
+  assert.deepEqual({ ...A.composed.card }, { type: 'together', roomId: server.room.id }, '支持的话发官方那种卡片'); assert.match(A.composed.cardText, /一起听歌/);
   A.pickTo = '2002'; assert.match((await A.act('invite')).toast, /已经发给 乙/); assert.equal(server.mail.length, 1);
   const [m] = await read(); assert.equal(m.mine, false); assert.equal(m.open.plugin, 'listen_together');
   const d = [...B.ui.opens].find((x) => x.id === m.open.action); assert.equal(d.visibleWhen, '$store.together');
   assert.equal((await B.act(m.open.action, m.open.value)).toast, '已经进房'); await clock.run(6000); near(A, B, '从私信进房');
   assert.match((await B.act('join', m.open.value)).toast, /已经在这个房间/); assert.equal(server.of('play/invitation/accept', 2002).length, 1);
   await B.act('diag'); assert.ok(!B.copied.includes('来和我一起听歌'), '私信内容不进排查信息');
+};
+tests['邀请过期了：说清楚房间可能结束了，没登录和风控照原话说'] = async () => {
+  const { server, A, B } = await setup('nested', { join: false }); const link = A.copied; await A.act('leave');
+  assert.match((await B.act('join', link)).toast, /房间可能已经结束了.*重新邀请/);
+  server.bad = (op) => (op === 'play/invitation/accept' ? { code: -462 } : null); assert.match((await B.act('join', link)).toast, /风控/);
 };
 tests['已经在房间里又点了别的邀请：先问，同意了才换'] = async () => {
   const { clock, server, A, B } = await setup('nested', { join: false });
