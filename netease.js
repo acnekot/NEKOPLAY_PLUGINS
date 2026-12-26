@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.8.0
+// @version 1.9.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -13,6 +13,7 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
+// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @screenshots screenshots/netease-1.jpg
 // @api 4
@@ -47,6 +48,35 @@ async function api(path, data) {
   const { j } = await raw(path, data);
   const c = j.code === undefined ? 200 : j.code;
   if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
+  if (c !== 200) throw new Error((j.message || j.msg || '接口错误') + '（' + c + '）');
+  return j;
+}
+// 客户端加密接口（eapi）：副歌、动态封面、云盘上传这几个只在客户端上有。登录信息放在请求数据的 header 里
+const EAPI_KEY = 'e82ckenh8dichen8', EAPI_SEP = '-36cd479b6b5-';
+const b64hex = (s) => {
+  const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '', n = 0, bits = 0;
+  for (const ch of s) { const v = T.indexOf(ch); if (v < 0) break; n = (n << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out += ((n >> bits) & 255).toString(16).padStart(2, '0'); n &= (1 << bits) - 1; } }
+  return out.toUpperCase();
+};
+async function eapi(path, data) {
+  const pick = (k) => (new RegExp('(?:^|;\\s*)' + k + '=([^;\\s]+)').exec(cookie()) || [])[1];
+  const header = {
+    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: nk.md5(cookie() || 'nekoplay').toUpperCase(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
+    buildver: String(Date.now()).slice(0, 10), resolution: '1920x1080', __csrf: csrf(), channel: 'netease', requestId: Date.now() + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
+  };
+  for (const k of ['MUSIC_U', 'NMTID']) { const v = pick(k); if (v) header[k] = v; }
+  const text = JSON.stringify(Object.assign({}, data || {}, { header, e_r: false }));
+  const plain = [path, text, nk.md5('nobody' + path + 'use' + text + 'md5forencrypt')].join(EAPI_SEP);
+  const r = await nk.http({
+    url: 'https://interface.music.163.com' + path.replace(/^\/api\//, '/eapi/'), form: { params: b64hex(nk.aes({ data: plain, key: EAPI_KEY, mode: 'ecb' })) },
+    headers: { 'User-Agent': UA, Cookie: Object.keys(header).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(header[k])).join('; ') },
+  });
+  if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
+  let j; try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
+  const c = j.code === undefined ? 200 : j.code;
+  if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
+  if (c === 301) throw new Error('请先登录网易云');
   if (c !== 200) throw new Error((j.message || j.msg || '接口错误') + '（' + c + '）');
   return j;
 }
@@ -458,6 +488,55 @@ nk.register({
       if (!j.hasMore || !a.length) break; off += a.length;
     }
     return out;
+  },
+
+  // ---------- 尝鲜功能（宿主 设置 → 尝鲜功能 里打开才会调） ----------
+  /** 账号最近播放：手机、电脑、网页上听过的都算，新的在前 */
+  async recentPlays(limit) {
+    const j = await api('/weapi/play-record/song/list', { limit: Math.max(1, Math.min(Number(limit) || 100, 300)) });
+    return ((j.data || {}).list || []).map((x) => {
+      const s = x.data || x.song || {};
+      if (!s.id) return null;
+      const m = x.multiTerminalInfo || {};
+      return Object.assign(song(s), { playedAt: Number(x.playTime) || 0, device: m.osText || m.os || '' });
+    }).filter(Boolean);
+  },
+  /** 副歌起止（毫秒），没有就是空数组 */
+  async songChorus(id) {
+    const j = await eapi('/api/song/chorus', { ids: JSON.stringify([Number(id)]) });
+    return (j.chorus || j.data || []).filter((o) => String(o.id) === String(id) && o.startTime >= 0).map((o) => ({ start: o.startTime, end: o.endTime || 0 }));
+  },
+  /** 动态封面：没声音的短视频，没有就是 null */
+  async dynamicCover(id) {
+    const u = ((await eapi('/api/songplay/dynamic-cover', { songId: Number(id) })).data || {}).videoPlayUrl;
+    return u ? { url: u.replace(/^http:/, 'https:') } : null;
+  },
+  /** 把一首本机的歌传到云盘；file 是宿主给的 {handle, name, ext, mime, size, md5, title, artist, album, bitrate}，文件内容由宿主按 handle 发出，不经过脚本 */
+  async cloudUpload(file) {
+    if (!loggedIn()) throw new Error('请先登录网易云');
+    const bitrate = String(file.bitrate || 999000), bucket = 'jd-musicrep-privatecloud-audio-public';
+    const base = file.name.replace(/\.[^.]+$/, '');
+    const chk = await eapi('/api/cloud/upload/check', { bitrate, ext: '', length: file.size, md5: file.md5, songId: '0', version: 1 });
+    const tok = (await api('/weapi/nos/token/alloc', { bucket, ext: file.ext, filename: base.replace(/\s/g, '').replace(/\./g, '_') || 'unknown', local: false, nos_product: 3, type: 'audio', md5: file.md5 })).result || {};
+    if (!tok.resourceId) throw new Error('没有拿到上传凭证');
+    if (chk.needUpload) {
+      if (!tok.objectKey || !tok.token) throw new Error('没有拿到上传凭证');
+      // 上传节点常是 http 的 IP 地址，照给的用，改成 https 证书对不上
+      const l = await nk.http({ url: 'https://wanproxy.127.net/lbs?version=1.0&bucketname=' + bucket });
+      let node = ''; try { node = (l.json().upload || [])[0] || ''; } catch (e) { /* 下面统一报 */ }
+      if (!node) throw new Error('没有拿到上传服务器地址');
+      const up = await nk.http({
+        method: 'POST', url: node + '/' + bucket + '/' + tok.objectKey.replace(/\//g, '%2F') + '?offset=0&complete=true&version=1.0',
+        headers: { 'x-nos-token': tok.token, 'Content-MD5': file.md5, 'Content-Type': file.mime || 'audio/mpeg' }, bodyFile: file.handle, timeout: 300,
+      });
+      if (up.status !== 200) throw new Error('文件上传失败（' + up.status + '）');
+    }
+    const info = await eapi('/api/upload/cloud/info/v2', {
+      md5: file.md5, songid: chk.songId, filename: file.name, song: file.title || base, album: file.album || '未知专辑', artist: file.artist || '未知艺术家', bitrate, resourceId: tok.resourceId,
+    });
+    await eapi('/api/cloud/pub/v2', { songid: info.songId });
+    // existed：网易云已经有这个文件，没有真的传
+    return { id: String(info.songId || ''), existed: !chk.needUpload };
   },
 
   // ---------- MV / 电台 ----------
