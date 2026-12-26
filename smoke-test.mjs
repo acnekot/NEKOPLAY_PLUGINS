@@ -293,7 +293,7 @@ function load(file, src, features) {
       set: (k, v) => { if (v === undefined || v === null) store.delete(String(k)); else store.set(String(k), JSON.stringify(v)); },
     },
     perms: { has: () => true },
-    player: { state: () => ({ playing: false, position: 0, queueSize: 0 }), queue: () => [], play: noop, pause: noop, toggle: noop, next: noop, prev: noop, seek: noop, playTracks: noop, enqueue: noop },
+    player: { state: () => ({ playing: false, position: 0, queueSize: 0 }), snapshot: () => ({ rev: 0, queueRev: 0, playing: false, loading: false, ready: false, index: -1, track: null, position: 0, duration: 0, queueSize: 0, queue: [], items: [] }), execute: async () => ({ ok: false, reason: 'empty' }), queue: () => [], play: noop, pause: noop, toggle: noop, next: noop, prev: noop, seek: noop, playTracks: noop, enqueue: noop },
     library: { playlists: () => [], likedIds: () => [], recent: () => [] },
     ui: { toast: noop, open: noop, openUrl: noop, refresh: noop, copy: noop },
     overlay: {
@@ -302,6 +302,8 @@ function load(file, src, features) {
       reset: noop, state: () => ({ ...overlayState }),
     },
     command: { run: noop },
+    bus: { peers: () => [], send: async () => null },
+    on: () => noop, off: noop,
     log: noop,
     register: (o) => { reg = o; regKind = 'source'; },
     registerFeature: (o) => { reg = o; regKind = 'feature'; },

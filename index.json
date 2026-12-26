@@ -159,6 +159,32 @@
       }
     },
     {
+      "id": "listen_together",
+      "name": "一起听",
+      "type": "feature",
+      "version": "0.1.0",
+      "author": "NEKOPLAY",
+      "desc": "用网易云的「一起听」和朋友同步听歌：自己开房间，或者进朋友的房间",
+      "minHost": "0.8.0",
+      "permissions": "storage, player.control",
+      "requires": "bus, player.execute, player.snapshot, player.queues, events.on, settings.labs",
+      "url": "listen_together.js",
+      "sha256": "1a1bc30e04f85cb714ee49e97b811bd9fed63244314744abb3bf40e78955d35b",
+      "api": 4,
+      "labs": true,
+      "details": "尝鲜功能：用的是非官方接口，还没有大范围试过，可能不稳定，也可能触发网易云风控，建议先用小号试\n开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制\n进朋友的房间：粘贴邀请链接，就跟着对方放；自己按暂停就先不跟，随时可以接着跟\n房间的列表和你自己的分开：随时切回自己的列表单独听，房间照样挂着，切回来接上当前进度\n只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制\n装好后在「设置 → 尝鲜功能」打开，播放列表顶上就多一个「一起听」\n需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.3.0 以上并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网",
+      "i18n": {
+        "en": {
+          "name": "Listen Together",
+          "desc": "Listen in sync with a friend through NetEase's Listen Together: host a room or join one"
+        },
+        "ja": {
+          "name": "一緒に聴く",
+          "desc": "NetEase の「一緒に聴く」で友だちと同期再生：部屋を開く、または参加する"
+        }
+      }
+    },
+    {
       "id": "lyric_translate",
       "name": "歌词翻译",
       "type": "feature",
@@ -217,15 +243,15 @@
       "id": "netease",
       "name": "网易云音乐",
       "type": "source",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "author": "NEKOPLAY",
       "desc": "网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式",
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "fb103ba7af3d9f8fe06a2db22abd0008cfc5d011f8c224d91713e53eb58c99eb",
+      "sha256": "e4a631fded55855ed05d5f8746e1beb82dbe8853f50407ba744a09527d4d69af",
       "api": 4,
-      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）\n扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介",
+      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）\n扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介\n给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件",
       "screenshots": [
         "screenshots/netease-1.jpg"
       ],
@@ -244,15 +270,15 @@
       "id": "netease_beta",
       "name": "网易云音乐 Beta",
       "type": "source",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "author": "NEKOPLAY",
       "desc": "网易云音源 Beta：EAPI/WEAPI 双通道、Batch 合并、新版搜索、全量 1.8 能力、独立 VIP 播放会话与凭据迁移",
       "minHost": "0.8.0",
       "permissions": "network, storage",
       "url": "netease_beta.js",
-      "sha256": "1f9d72fce5cb9b05786a26f3dfdb2967165517a4757cb7a325310436b2940f0f",
+      "sha256": "4dec12cbd59d5c242f699a0f84c7bbe38a53b26790b4cc939abc0ef392292bd4",
       "api": 4,
-      "details": "EAPI（interface.music.163.com）+ WEAPI 双通道自动切换与多节点容灾，可手动切换通道与刷新登录态\nBatch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级\n完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段\n补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移\n尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）",
+      "details": "EAPI（interface.music.163.com）+ WEAPI 双通道自动切换与多节点容灾，可手动切换通道与刷新登录态\nBatch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级\n完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段\n补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移\n尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）\n给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件",
       "screenshots": [
         "screenshots/netease-1.jpg"
       ],

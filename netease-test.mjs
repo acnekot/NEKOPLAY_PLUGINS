@@ -44,7 +44,7 @@ function load(replies, cookie = 'MUSIC_U=u1; __csrf=c1') {
       const hit = replies[r.path]; if (hit === undefined) throw new Error('测试没准备这个接口：' + r.path);
       const body = typeof hit === 'function' ? hit(r.data, o) : hit;
       const status = body && body.__status || 200;
-      return { status, headers: {}, body: JSON.stringify(body), json: () => body };
+      return { status, headers: {}, header: () => null, body: JSON.stringify(body), json: () => body };
     },
   };
   vm.runInNewContext(fs.readFileSync(new URL('./' + plugin, import.meta.url), 'utf8'), { nk, console, setTimeout, clearTimeout });

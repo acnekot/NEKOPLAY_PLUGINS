@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.9.0
+// @version 1.10.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -15,6 +15,7 @@
 // @details 评论与楼中楼、MV、电台、云盘
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
+// @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @screenshots screenshots/netease-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
@@ -59,7 +60,8 @@ const b64hex = (s) => {
   for (const ch of s) { const v = T.indexOf(ch); if (v < 0) break; n = (n << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out += ((n >> bits) & 255).toString(16).padStart(2, '0'); n &= (1 << bits) - 1; } }
   return out.toUpperCase();
 };
-async function eapi(path, data) {
+/** 发一个 eapi 请求，返回码不在这里判断：{ j, now }，now 是响应头里的服务器时间（毫秒，拿不到是 0） */
+async function eapiRaw(path, data) {
   const pick = (k) => (new RegExp('(?:^|;\\s*)' + k + '=([^;\\s]+)').exec(cookie()) || [])[1];
   const header = {
     osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: nk.md5(cookie() || 'nekoplay').toUpperCase(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
@@ -74,6 +76,11 @@ async function eapi(path, data) {
   });
   if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
   let j; try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
+  const t = Date.parse((r.headers.date || [])[0] || '');
+  return { j, now: t > 0 ? t : 0 };
+}
+async function eapi(path, data) {
+  const { j } = await eapiRaw(path, data);
   const c = j.code === undefined ? 200 : j.code;
   if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
   if (c === 301) throw new Error('请先登录网易云');
@@ -169,7 +176,58 @@ function saveCookie(text) {
 }
 const weblog = (action, json) => api('/weapi/feedback/weblog', { logs: JSON.stringify([{ action, json }]) });
 
+// ---------- 一起听 ----------
+// 只替「一起听」插件转发下面这张表里的接口：对方给参数，这里负责登录和加密，只把接口返回的房间数据交回去，Cookie 不出这个插件。
+// 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/listentogether_*.js；除 status 外它都走客户端加密（eapi）
+const TOGETHER_PEER = 'listen_together';
+const LT = '/api/listen/together/';
+const TOGETHER = {
+  status: () => ['status/get', {}, true],
+  create: () => ['room/create', { refer: 'songplay_more' }],
+  check: (d) => ['room/check', { roomId: d.roomId }],
+  end: (d) => ['end/v2', { roomId: d.roomId }],
+  heartbeat: (d) => ['heartbeat', { roomId: d.roomId, songId: d.songId, playStatus: d.playStatus, progress: d.progress }],
+  accept: (d) => ['play/invitation/accept', { refer: 'inbox_invite', roomId: d.roomId, inviterId: d.inviterId }],
+  pull: (d) => ['sync/playlist/get', { roomId: d.roomId }],
+  command: (d) => ['play/command/report', { roomId: d.roomId, commandInfo: JSON.stringify({
+    commandType: d.commandType, progress: d.progress || 0, playStatus: d.playStatus, formerSongId: d.formerSongId || '-1', targetSongId: d.targetSongId, clientSeq: d.clientSeq }) }],
+  list: (d) => ['sync/list/command/report', { roomId: d.roomId, playlistParam: JSON.stringify({
+    commandType: 'REPLACE', version: [{ userId: d.userId, version: d.version }], anchorSongId: '', anchorPosition: -1, randomList: d.ids, displayList: d.ids }) }],
+};
+/** 转发一个接口：{ ok, code, message, data, now }，now 是响应头里的服务器时间（毫秒，用来推算对方放到哪；拿不到是 0） */
+async function together(op, d) {
+  if (!loggedIn()) return { ok: false, code: 301, message: '请先登录网易云音乐', data: null, now: 0 };
+  const [path, body, web] = TOGETHER[op](d || {});
+  const { j, now } = web ? await raw('/weapi/' + LT.slice(5) + path, body) : await eapiRaw(LT + path, body);
+  const code = Number(j.code === undefined ? 200 : j.code);
+  const risk = code === -460 || code === -462;
+  return { ok: code === 200, code, message: risk ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now: now || 0 };
+}
+/** 分享出来的短链接只看它跳到哪，不打开页面；只认网易自己的域名 */
+async function resolveShare(url) {
+  let u = String(url || '').replace(/^http:/i, 'https:');
+  for (let i = 0; i < 4; i++) {
+    if (!/^https:\/\/(?:[\w-]+\.)*(?:163cn\.tv|music\.163\.com)(?:[/?#]|$)/i.test(u) || /[?&#]roomId=/i.test(u)) break;
+    const r = await nk.http({ url: u, redirect: false, headers: { 'User-Agent': UA } });
+    const loc = r.header('location'); if (!loc) break;
+    u = /^https?:/i.test(loc) ? loc.replace(/^http:/i, 'https:') : u.replace(/^(https:\/\/[^/?#]+).*$/i, '$1') + loc;
+  }
+  return u;
+}
+
 nk.register({
+  // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
+  async onPluginMessage({ from, topic, data }) {
+    if (from !== TOGETHER_PEER) return null;
+    const d = data || {};
+    if (Object.prototype.hasOwnProperty.call(TOGETHER, topic)) return together(topic, d);
+    switch (topic) {
+      case 'me': { if (!loggedIn()) return null; const a = await this.account(); return a && { uid: a.uid, name: a.name }; }
+      case 'songs': return details((d.ids || []).map(String).filter((x) => /^\d+$/.test(x)).slice(0, 1000));
+      case 'link': return resolveShare(d.url);
+      default: return null;
+    }
+  },
   // 宿主媒体规则：封面 / 音频 / MV CDN 需要的请求头与封面缩略图尺寸参数（宿主 0.6.9+ 读取）
   media: [
     { hosts: ['126.net', '163.com'], headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
