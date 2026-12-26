@@ -37,7 +37,7 @@ class Clock {
 const USERS = { tokA: { userId: 1001, nickname: '甲' }, tokB: { userId: 2002, nickname: '乙' } };
 const SONGS = new Map(Array.from({ length: 700 }, (_, i) => [String(500 + i), { id: 500 + i, name: '歌' + (500 + i), dt: 60_000, ar: [{ id: 1, name: '歌手' }], al: { id: 1, name: '专辑', picUrl: 'http://p1.music.126.net/x.jpg' } }]));
 class Server {
-  constructor(clock, shape = 'nested') { this.clock = clock; this.shape = shape; this.room = null; this.calls = []; this.down = false; this.skew = 0; this.bad = null; }
+  constructor(clock, shape = 'nested') { this.clock = clock; this.shape = shape; this.room = null; this.calls = []; this.down = false; this.mail = []; this.skew = 0; this.bad = null; }
   open({ url, form, headers, redirect }) {
     const path = url.replace(/^https:\/\/[^/]+/, '').split('?')[0];
     if (url.startsWith('https://163cn.tv/')) { assert.equal(redirect, false); return { path: 'short', loc: 'https://st.music.163.com/listen-together/share/?songId=500&roomId=' + (this.room ? this.room.id : 'R1') + '&inviterId=1001' }; }
@@ -69,6 +69,9 @@ class Server {
     if (op === '/api/w/nuser/account/get') return { code: 200, profile: user ? { userId: user.userId, nickname: user.nickname } : null };
     if (op === '/api/v3/song/detail') return { code: 200, songs: JSON.parse(b.c).map((x) => SONGS.get(String(x.id))).filter(Boolean) };
     if (!user) return { code: 301, message: '需要登录' };
+    // 私信：返回格式是推测的，和 netease-test.mjs 里的样本一致
+    if (op === '/api/msg/private/send') { const [to] = JSON.parse(b.userIds), u = Object.values(USERS).find((x) => x.userId === to); this.mail.unshift({ id: this.mail.length + 1, fromUser: user, toUser: u, time: this.clock.now, msg: JSON.stringify({ type: 6, msg: b.msg }) }); return { code: 200, newMsgs: [] }; }
+    if (op === '/api/msg/private/history') return { code: 200, more: false, msgs: this.mail.filter((m) => [m.fromUser.userId, m.toUser.userId].includes(Number(b.userId))) };
     const r = this.room, inside = r && r.users.some((u) => u.userId === user.userId);
     const info = () => ({ roomId: r.id, creatorId: r.creator, roomUsers: r.users.map((u) => ({ ...u, avatarUrl: 'http://p1.music.126.net/a.jpg' })) });
     switch (op) {
@@ -239,6 +242,8 @@ class App {
         bus: { peers: () => Object.keys(app.regs).filter((x) => x !== id && app.regs[x].onPluginMessage).map((x) => ({ id: x, name: x, version: '1' })),
           send: async (to, topic, data) => { assert.ok(JSON.stringify(data).length < 256 << 10); const r = await app.regs[to].onPluginMessage({ from: app.as || id, topic, data: JSON.parse(JSON.stringify(data)) }); const out = r === undefined ? null : JSON.parse(JSON.stringify(r)); assert.ok(!/tok[AB]|MUSIC_U|csrf/.test(JSON.stringify(out)), '登录信息不能出网易云插件'); return out; } },
         ui: { refresh() {}, toast() {}, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
+        // 宿主弹窗：用户挑了 pickTo 点发送；没挑就是取消
+        messages: { compose: async (o) => { app.composed = { ...o }; if (!app.pickTo) return { ok: false, reason: 'cancelled', message: '' }; try { await app.regs[o.source].sendMessage(app.pickTo, o.text); return { ok: true, name: '乙' }; } catch (e) { return { ok: false, reason: 'unknown', message: e.message }; } } },
         on: (e, f) => { (this.subs[e] = this.subs[e] || []).push(f); }, off: (e, f) => { this.subs[e] = (this.subs[e] || []).filter((x) => x !== f); },
         host: { has, version: '0.8.6', platform: 'desktop', lang: 'zh-CN' }, log() {},
         register: (r) => { this.regs[id] = r; }, registerFeature: (r) => { this.regs[id] = r; },
@@ -375,6 +380,25 @@ tests['邀请：短链接、手打、写错、自己的邀请'] = async () => {
   assert.match((await B.act('join', A.copied.replace(/roomId=[^&]+/, 'roomId=wrong'))).toast, /房间不存在（400）/);
   assert.equal((await B.act('join', '一起听 https://163cn.tv/AbCd12 点开')).toast, '已经进房'); await B.act('leave');
   await A.act('create'); await clock.run(1000); assert.equal((await B.act('join', server.room.id + ' 1001')).toast, '已经进房'); await A.act('qr'); assert.ok(A.qr.includes(server.room.id));
+};
+for (const [a, b] of [['netease', 'netease'], ['netease_beta', 'netease'], ['netease', 'netease_beta']]) tests[`私信邀请：${a} 发，${b} 收到点一下进房`] = async () => {
+  const { clock, server, A, B } = await setup('nested', { join: false, a, b });
+  const read = async () => { let r; B.regs[b].messages('1001', 0, 30).then((x) => { r = JSON.parse(JSON.stringify(x)); }); await clock.run(1000); return r.items; };
+  assert.match(A.text(), /私信邀请/); assert.equal((await A.act('invite')).toast, undefined, '取消了什么也不发'); assert.equal(server.mail.length, 0);
+  assert.equal(A.composed.source, a); assert.ok(A.composed.text.includes(A.copied) && A.composed.text.length < 1000);
+  A.pickTo = '2002'; assert.match((await A.act('invite')).toast, /已经发给 乙/); assert.equal(server.mail.length, 1);
+  const [m] = await read(); assert.equal(m.mine, false); assert.equal(m.open.plugin, 'listen_together');
+  const d = [...B.ui.opens].find((x) => x.id === m.open.action); assert.equal(d.visibleWhen, '$store.together');
+  assert.equal((await B.act(m.open.action, m.open.value)).toast, '已经进房'); await clock.run(6000); near(A, B, '从私信进房');
+  assert.match((await B.act('join', m.open.value)).toast, /已经在这个房间/); assert.equal(server.of('play/invitation/accept', 2002).length, 1);
+  await B.act('diag'); assert.ok(!B.copied.includes('来和我一起听歌'), '私信内容不进排查信息');
+};
+tests['已经在房间里又点了别的邀请：先问，同意了才换'] = async () => {
+  const { clock, server, A, B } = await setup('nested', { join: false });
+  const link = A.copied; B.play([600]); await clock.run(1000); const old = server.room; await B.act('create'); const mine = server.room;
+  B.confirm = false; assert.equal((await B.act('join', link)).toast, undefined); assert.equal(server.room, mine, '没同意就不动现在的房间');
+  B.confirm = true; const p = B.ui.onAction('join', { value: link }); server.bad = (op) => { if (op === 'play/invitation/accept') server.room = old; return null; }; await clock.run(3000);
+  assert.equal((await p).toast, '已经进房'); assert.ok(server.of('end/v2', 2002).length === 1); assert.match(B.text(), /跟着听|房间挂着/);
 };
 tests['还不能用时说明原因'] = async () => {
   const clock = new Clock(), server = new Server(clock), A = new App(clock, server, null);

@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.1.0
+// @version 0.2.0
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
@@ -15,15 +15,16 @@
 // @desc:ja NetEase の「一緒に聴く」で友だちと同期再生：部屋を開く、または参加する
 // @details 尝鲜功能：用的是非官方接口，还没有大范围试过，可能不稳定，也可能触发网易云风控，建议先用小号试
 // @details 开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制
+// @details 也能直接私信邀请：挑一个好友，点发送就把邀请发过去（要新版 NEKOPLAY 和新版网易云插件）；私信里收到的邀请点一下就进房
 // @details 进朋友的房间：粘贴邀请链接，就跟着对方放；自己按暂停就先不跟，随时可以接着跟
 // @details 房间的列表和你自己的分开：随时切回自己的列表单独听，房间照样挂着，切回来接上当前进度
 // @details 只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制
 // @details 装好后在「设置 → 尝鲜功能」打开，播放列表顶上就多一个「一起听」
-// @details 需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.3.0 以上并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网
+// @details 需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.3.0 以上并登录（私信邀请要 1.11.0 或 2.4.0）；登录信息只留在那个插件里，这个插件拿不到，也不联网
 
 if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -213,6 +214,14 @@ async function create() {
   return { toast: '房间开好了，把邀请发给朋友' };
 }
 async function join(text) {
+  // 从私信里点进来时可能已经在别的房间
+  if (room) {
+    const to = await readInvite(text);
+    if (room && to.inviterId === room.me) return { toast: '这是你自己的邀请，要让朋友来打开' };
+    if (room && to.roomId === room.roomId) return { toast: '已经在这个房间里了' };
+    if (room && !(await nk.ui.confirm('你已经在一个房间里', room.role === 'host' ? '要结束现在的房间，进朋友的房间吗？' : '要退出现在的房间，换到这个房间吗？', { ok: '换过去' }))) return {};
+    if (room) await leave();
+  }
   const me = await whoami();
   const inv = await readInvite(text);
   if (inv.inviterId === me.uid) throw new Error('这是你自己的邀请，要让朋友来打开');
@@ -221,6 +230,17 @@ async function join(text) {
   await run({ op: 'openQueue', locked: true });
   await tick();
   return { toast: '已经进房' };
+}
+/** 私信邀请：好友名单、确认和发送都在宿主的弹窗里，这里只给出要发的文字；用户挑好人点了发送才会发 */
+let inviting = false;
+async function invite() {
+  if (!room || inviting) return {};
+  inviting = true;
+  try {
+    const r = await nk.messages.compose({ source: via, title: '私信邀请', text: '来和我一起听歌，点开就能进房：' + inviteUrl() });
+    if (r.ok) return { toast: '邀请已经发给' + (r.name ? ' ' + r.name : '对方') };
+    return r.reason === 'cancelled' ? {} : { toast: r.message || '邀请没有发出去' };
+  } finally { inviting = false; }
 }
 async function leave() {
   const r = room; if (!r) return {};
@@ -507,7 +527,7 @@ function page() {
   if (v.held) kids.push(text(v.held === 'pause' ? '你按了暂停' : '你在放别的', { tone: 'sub' }));
   if (v.lost) kids.push(text('有 ' + v.lost + ' 首查不到，已经跳过', { tone: 'sub' }));
   const host = room.role === 'host';
-  if (host) kids.push(row(button('复制邀请链接', 'copy', true), button('二维码', 'qr')));
+  if (host) kids.push(row(...(nk.host.has('messages.compose') ? [button('私信邀请', 'invite', true)] : []), button('复制邀请链接', 'copy', !nk.host.has('messages.compose')), button('二维码', 'qr')));
   if (v.held) kids.push(row(button('接着跟', 'follow', true)));
   kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), button(host ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
   if (host) kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
@@ -518,6 +538,8 @@ nk.registerFeature({
   // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后播放列表顶上才有「一起听」，关掉时顺便退出房间
   settings: [{ section: 'labs', key: 'together', type: 'switch', title: '一起听', default: false, action: 'enable' }],
   queues: [{ id: SLOT, title: '一起听', visibleWhen: '$store.together' }],
+  // 音源插件在私信里认出邀请时，宿主点了就调 onAction('join', { value: 链接 })
+  opens: [{ id: 'join', visibleWhen: '$store.together' }],
 
   render() { shown = JSON.stringify(view()); return { type: 'column', gap: 12, children: page() }; },
 
@@ -530,6 +552,7 @@ nk.registerFeature({
       case 'resume': return guard('回到房间', resume);
       case 'forget': nk.store.set('room', null); return {};
       case 'leave': return guard(room && room.role === 'host' ? '结束房间' : '退出', leave);
+      case 'invite': return invite().catch((e) => ({ toast: '邀请没有发出去：' + (e.message || e) }));
       case 'copy': if (room) nk.ui.copy(inviteUrl()); return { refresh: false };
       case 'qr': if (room) nk.ui.qr.show(inviteUrl(), { title: '让朋友扫码进房' }).catch((e) => nk.log(String(e.message || e))); return { refresh: false };
       case 'friend': nk.store.set('friend', !!(p && p.value)); return { refresh: false };

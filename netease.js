@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.10.0
+// @version 1.11.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -13,7 +13,7 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
-// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
+// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @screenshots screenshots/netease-1.jpg
@@ -214,6 +214,51 @@ async function resolveShare(url) {
   }
   return u;
 }
+
+// ---------- 私信 ----------
+// 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/msg_*.js、send_text.js；
+// 返回的字段没有用真账号核对过，所以几种写法都认，认不出的只写一句「到网易云 App 里看」，不报错。
+// 内容不写日志；只有宿主因为用户点了发送才会调 sendMessage，一次一个人，失败不换通道、不重发
+const dmGet = (rel, data) => api('/weapi/' + rel, data);
+const dmPost = async (data) => (await eapiRaw('/api/msg/private/send', data)).j;
+const dmObj = (x) => { if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return null; } } return x && typeof x === 'object' ? x : null; };
+const dmNamed = (o, key) => { const x = dmObj(o && o[key]); return x && x.id && x.name ? x : null; };
+/** 一起听的邀请：消息里（文字、卡片的链接）同时有房间号和邀请人号，或者写着一起听又带短链接。短链接不去打开，用户点了进房才解析 */
+function dmInvite(m) {
+  let s = JSON.stringify(m).replace(/\\+/g, '');
+  for (let i = 0; i < 3; i++) {
+    const r = /room_?id["']?[=:]\s*["']?([\w-]{4,})/i.exec(s), u = /inviter_?(?:id|uid)["']?[=:]\s*["']?(\d{3,})/i.exec(s);
+    if (r && u) return 'https://st.music.163.com/listen-together/share/?songId=&roomId=' + r[1] + '&inviterId=' + u[1];
+    if (!/%[0-9a-f]{2}/i.test(s)) break;
+    s = s.replace(/%([0-7][0-9a-f])/gi, (x, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+  return /一起听/.test(s) ? (/https?:\/\/163cn\.tv\/\w+/i.exec(s) || [''])[0] : '';
+}
+/** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, song?, playlist?, album?, open? } */
+function dmBody(raw) {
+  const m = dmObj(raw) || { msg: raw == null ? '' : String(raw) };
+  const promo = dmObj(m.promotionUrl) || {}, gen = dmObj(m.generalMsg) || {};
+  const say = [m.msg, promo.title, promo.text, gen.title, gen.subTitle, gen.inboxBriefContent, gen.noticeMsg].filter((x) => typeof x === 'string' && x.trim());
+  const out = { text: typeof m.msg === 'string' && m.msg.trim() ? m.msg : Array.from(new Set(say)).join('\n') };
+  const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), to = dmInvite(m);
+  if (to) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: '一起听邀请', button: '进房', value: to };
+  else if (s) out.song = song(s);
+  else if (p) out.playlist = plOf(p);
+  else if (a) out.album = albumOf(a);
+  else if (!out.text) out.text = m.picInfo || m.picUrl ? '[图片]' : '[这条要到网易云 App 里看]';
+  return out;
+}
+/** 会话列表里的一行字 */
+function dmBrief(raw) {
+  const b = dmBody(raw);
+  if (b.open) return '[' + b.open.title + ']';
+  const card = b.song ? '[单曲] ' + b.song.title : b.playlist ? '[歌单] ' + b.playlist.name : b.album ? '[专辑] ' + b.album.name : '';
+  return [card, b.text].filter(Boolean).join(' ').slice(0, 120);
+}
+const dmUser = (u) => { const b = userBrief(u); return { uid: b.uid, name: b.name, avatar: b.avatar }; };
+const dmList = (j, ...keys) => { const d = dmObj(j.data) || {}; for (const k of keys) { if (Array.isArray(j[k])) return j[k]; if (Array.isArray(d[k])) return d[k]; } return Array.isArray(j.data) ? j.data : []; };
+const dmMore = (j) => !!(j.more !== undefined ? j.more : (dmObj(j.data) || {}).more);
+function dmLogin() { if (!loggedIn()) throw new Error('请先登录网易云'); }
 
 nk.register({
   // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
@@ -546,6 +591,50 @@ nk.register({
       if (!j.hasMore || !a.length) break; off += a.length;
     }
     return out;
+  },
+
+  // ---------- 私信（宿主 设置 → 尝鲜功能 里打开才会调） ----------
+  /** 会话列表，新的在前 */
+  async messageThreads(offset, limit) {
+    dmLogin();
+    const me = await uid(), j = await dmGet('msg/private/users', { offset: offset || 0, limit: limit || 30, total: 'true' });
+    const items = dmList(j, 'msgs', 'users', 'list').map((x) => {
+      const u = [x.fromUser, x.toUser, x.user].map(dmObj).find((o) => o && o.userId && String(o.userId) !== me);
+      return u ? { user: dmUser(u), text: dmBrief(x.lastMsg !== undefined ? x.lastMsg : x.msg), time: Number(x.lastMsgTime || x.time) || 0, unread: Number(x.newMsgCount) || 0 } : null;
+    }).filter(Boolean);
+    return { items, more: dmMore(j) };
+  },
+  /** 和一个人的对话；before 是已经有的最早一条的时间，0 从最新的开始 */
+  async messages(id, before, limit) {
+    dmLogin();
+    const me = await uid(), j = await dmGet('msg/private/history', { userId: id, limit: limit || 30, time: before || 0, total: 'true' });
+    const items = dmList(j, 'msgs', 'list').map((x) => {
+      const from = dmObj(x.fromUser) || {}, time = Number(x.time || x.lastMsgTime) || 0;
+      return Object.assign({ id: String(x.id || x.msgId || ''), mine: String(from.userId || x.fromUserId || '') === me, time }, dmBody(x.msg !== undefined ? x.msg : x.lastMsg));
+    });
+    return { items, more: dmMore(j) };
+  },
+  /** 给一个人发一条文字 */
+  async sendMessage(id, text) {
+    dmLogin();
+    const to = String(id), msg = String(text || '').trim();
+    if (!/^\d+$/.test(to)) throw new Error('没有认出收信人');
+    if (!msg) throw new Error('先写点什么');
+    if (to === await uid()) throw new Error('网易云不能给自己发私信');
+    const j = await dmPost({ type: 'text', msg, userIds: '[' + to + ']' });
+    const code = Number(j.code === undefined ? 200 : j.code);
+    if (code === -460 || code === -462) throw new Error('被网易云风控拦截（' + code + '），这条没有发出去，过一阵再试');
+    if (code === 301) throw new Error('请先登录网易云');
+    if (code !== 200) throw new Error((j.message || j.msg || '网易云没有发出去') + '（' + code + '）');
+    const no = [].concat(j.sendblacklist || [], j.blacklist || []).map((x) => String((x && x.userId) || x));
+    if (no.includes(to)) throw new Error('对方的设置不接收你的私信');
+    return true;
+  },
+  /** 最近联系的人 */
+  async messageContacts() {
+    dmLogin();
+    const me = await uid(), j = await dmGet('msg/recentcontact/get', {});
+    return dmList(j, 'follow', 'follows', 'users', 'recentContacts', 'list').map((x) => dmObj(x && x.user) || x).filter((x) => x && x.userId && String(x.userId) !== me).map(dmUser);
   },
 
   // ---------- 尝鲜功能（宿主 设置 → 尝鲜功能 里打开才会调） ----------

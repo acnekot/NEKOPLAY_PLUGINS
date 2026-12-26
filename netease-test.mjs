@@ -54,6 +54,8 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const song = { id: 347230, name: '海阔天空', ar: [{ id: 11127, name: 'Beyond' }], al: { id: 34209, name: '海阔天空', picUrl: 'http://p1.music.126.net/a.jpg' }, dt: 326000, fee: 1 };
 const file = { handle: 'h1', name: '我的 歌.v2.flac', ext: 'flac', mime: 'audio/flac', size: 1234, md5: 'a'.repeat(32), title: '我的歌', artist: '我', album: '' };
+const myself = { userId: 1001, nickname: '甲', avatarUrl: 'http://p1.music.126.net/w.jpg' }, you = { userId: 2002, nickname: '乙', avatarUrl: 'http://p1.music.126.net/y.jpg' };
+const me = { '/w/nuser/account/get': { code: 200, profile: myself } };
 const nos = { result: { resourceId: 'res1', objectKey: 'obj/ab/cd', token: 'tok1' } };
 const node = 'nosup-jd1.127.net', uploadUrl = node + '/jd-musicrep-privatecloud-audio-public/obj%2Fab%2Fcd';
 
@@ -129,6 +131,59 @@ const tests = {
     await assert.rejects(bad.s.cloudUpload(file), /403/);
     assert.ok(!bad.log.some((l) => l.path.includes('cloud/info')), '没传成就不能登记');
     await assert.rejects(load({ '/cloud/upload/check': { code: 301 } }).s.cloudUpload(file), /请先登录/);
+  },
+  async 私信_会话列表() {
+    const { s, log } = load({ ...me, '/msg/private/users': { code: 200, more: true, newMsgCount: 2, msgs: [
+      { fromUser: you, toUser: myself, lastMsg: JSON.stringify({ type: 6, msg: '在吗' }), newMsgCount: 2, lastMsgTime: 1798290000000 },
+      { fromUser: myself, toUser: { ...you, userId: 3003, nickname: '丙' }, lastMsg: JSON.stringify({ type: 1, msg: '听这首', song }), newMsgCount: 0, lastMsgTime: 1798280000000 },
+      { fromUser: null, toUser: null, lastMsg: '坏的' },
+    ] } });
+    const r = plain(await s.messageThreads(0, 30));
+    assert.deepEqual(r, { more: true, items: [
+      { user: { uid: '2002', name: '乙', avatar: 'https://p1.music.126.net/y.jpg' }, text: '在吗', time: 1798290000000, unread: 2 },
+      { user: { uid: '3003', name: '丙', avatar: 'https://p1.music.126.net/y.jpg' }, text: '[单曲] 海阔天空 听这首', time: 1798280000000, unread: 0 },
+    ] });
+    const q = log.find((l) => l.path === '/msg/private/users').data; assert.deepEqual([q.offset, q.limit, q.total], [0, 30, 'true']);
+    assert.deepEqual(plain(await load({ ...me, '/msg/private/users': { code: 200 } }).s.messageThreads(0)), { items: [], more: false });
+    await assert.rejects(load({}, '').s.messageThreads(0), /请先登录/);
+  },
+  async 私信_对话() {
+    const link = 'https://st.music.163.com/listen-together/share/?songId=1&roomId=R1_abc&inviterId=2002', want = 'https://st.music.163.com/listen-together/share/?songId=&roomId=R1_abc&inviterId=2002';
+    const m = (id, from, msg) => ({ id, fromUser: from, toUser: from === you ? myself : you, time: 1000 + id, msg: typeof msg === 'string' ? msg : JSON.stringify(msg) });
+    const { s, log } = load({ ...me, '/msg/private/history': { code: 200, more: false, msgs: [
+      m(12, you, { type: 6, msg: '房间 roomId=abc 是什么' }), m(11, you, { type: 2, msg: '', album: { id: 34209, name: '海阔天空', picUrl: 'http://p1.music.126.net/a.jpg' } }), m(10, you, { type: 16, msg: '', picInfo: { url: 'x' } }), m(9, you, { type: 99 }), m(8, you, '不是 JSON'),
+      m(7, you, { type: 6, msg: '一起听 https://163cn.tv/AbC12 点开' }), m(6, you, { type: 6, msg: '看看 https://163cn.tv/AbC12' }),
+      m(5, you, { type: 23, msg: '', generalMsg: { title: '邀请你一起听歌', subTitle: '点开进房', nativeUrl: 'orpheus://rnpage?x=' + encodeURIComponent(encodeURIComponent('roomId=R1_abc&inviterId=2002')) } }),
+      m(4, you, { type: 7, msg: '', promotionUrl: { title: '一起听', text: '来听歌', url: link } }), m(3, myself, { type: 6, msg: '来和我一起听歌，点开就能进房：' + link }),
+      m(2, you, { type: 4, msg: '听这个', playlist: { id: 9, name: '我的歌单', coverImgUrl: 'http://p1.music.126.net/c.jpg', trackCount: 3, creator: { nickname: '乙' } } }), m(1, you, { type: 1, msg: '', song }),
+    ] } });
+    const r = plain(await s.messages('2002', 5000, 20)), by = Object.fromEntries(r.items.map((x) => [x.id, x]));
+    const q = log.find((l) => l.path === '/msg/private/history').data; assert.deepEqual([q.userId, q.time, q.limit], ['2002', 5000, 20]);
+    assert.equal(by[1].song.title, '海阔天空'); assert.equal(by[1].mine, false); assert.equal(by[1].time, 1001); assert.equal(by[1].text, '');
+    assert.equal(by[2].playlist.name, '我的歌单'); assert.equal(by[2].text, '听这个'); assert.equal(by[11].album.id, '34209');
+    assert.equal(by[3].mine, true);
+    for (const i of [3, 4, 5]) assert.deepEqual([by[i].open.plugin, by[i].open.action, by[i].open.value], ['listen_together', 'join', want], '第 ' + i + ' 条要认出邀请');
+    assert.equal(by[7].open.value, 'https://163cn.tv/AbC12'); assert.equal(by[6].open, undefined, '没写一起听的短链接不当邀请'); assert.equal(by[12].open, undefined);
+    assert.equal(by[8].text, '不是 JSON'); assert.match(by[9].text, /网易云 App/); assert.equal(by[10].text, '[图片]');
+    assert.ok(!log.some((l) => /163cn|st\.music/.test(l.path)), '不会自己去打开消息里的链接');
+  },
+  async 私信_发送() {
+    const { s, log } = load({ ...me, '/msg/private/send': { code: 200, newMsgs: [], sendblacklist: [] } });
+    await s.sendMessage('2002', ' 你好 ');
+    const sent = log.filter((l) => l.path === '/msg/private/send');
+    assert.equal(sent.length, 1); assert.equal(sent[0].channel, 'eapi'); assert.deepEqual([sent[0].data.type, sent[0].data.msg, sent[0].data.userIds], ['text', '你好', '[2002]']);
+    await assert.rejects(s.sendMessage('1001', 'x'), /自己/); await assert.rejects(s.sendMessage('2002,3003', 'x'), /收信人/); await assert.rejects(s.sendMessage('2002', '  '), /写点什么/);
+    assert.equal(log.filter((l) => l.path === '/msg/private/send').length, 1);
+    for (const [reply, why] of [[{ code: -462 }, /风控/], [{ code: 301 }, /登录/], [{ code: 500, message: '发送太频繁' }, /发送太频繁（500）/], [{ __status: 502 }, /502/], [{ code: 200, sendblacklist: [2002] }, /不接收/]]) {
+      const t = load({ ...me, '/msg/private/send': reply }); await assert.rejects(t.s.sendMessage('2002', 'x'), why);
+      assert.equal(t.log.filter((l) => l.path === '/msg/private/send').length, 1, '出错也只发一次');
+    }
+  },
+  async 私信_最近联系() {
+    for (const body of [{ data: { follow: [you, myself] } }, { data: [you] }, { follow: [{ user: you }] }]) {
+      assert.deepEqual(plain(await load({ ...me, '/msg/recentcontact/get': { code: 200, ...body } }).s.messageContacts()), [{ uid: '2002', name: '乙', avatar: 'https://p1.music.126.net/y.jpg' }]);
+    }
+    assert.deepEqual(plain(await load({ ...me, '/msg/recentcontact/get': { code: 200 } }).s.messageContacts()), []);
   },
 };
 for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { await fn(); console.log('ok', plugin, name); }
