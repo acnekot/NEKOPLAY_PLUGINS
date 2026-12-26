@@ -135,8 +135,64 @@ class Player {
     if (!o || o.queue !== false) Object.assign(s, { queue: this.queue, items: this.items });
     return JSON.parse(JSON.stringify(s));
   }
+  // 插件自己的那份队列（本体 QueueSlots）：slot 有值就是开着，active 是不是正用着；没在用的那份放在 parked，按时间往下走
+  capture(go) { return { queue: this.queue, index: this.index, pos: this.position, at: this.clock.now, playing: go && this.want && (this.playing || this.loading), mode: this.mode }; }
+  swap(p) { this.put(p.queue, p.index); this.mode = p.mode; }
+  adopt(p, play) { this.swap(p); if (p.queue.length) this.load(p.index, play, p.pos); else { this.hold(); this.loadId = 0; Object.assign(this, { loading: false, opened: false, want: false, base: 0 }); this.mark(); } }
+  /** 停着的那份走到现在 */
+  away() {
+    const p = this.parked, t = this.clock.now;
+    if (p.playing) { p.pos += t - p.at; while (p.queue[p.index] && p.pos >= p.queue[p.index].duration) { p.pos -= p.queue[p.index].duration; p.index = (p.index + 1) % p.queue.length; } }
+    p.at = t; return p;
+  }
+  /** 用户切换看哪份：true 是房间 */
+  use(room, play = false) {
+    if (!this.slot || this.slot.active === room) return;
+    const to = this.away(), from = this.capture(!room); this.parked = from; this.slot.active = room; this.adopt(to, play || to.playing);
+  }
+  /** 用户在别处点了一张列表：房间锁着就先回到自己的那份 */
+  pick(q, i) { if (this.slot && this.slot.active && this.slot.locked) { this.parked = this.capture(true); this.slot.active = false; } this.put(q, i); this.load(i, true); }
+  view(o) {
+    if (!this.slot) return { open: false, active: false, track: null, queueSize: 0, queue: [], items: [] };
+    if (this.slot.active) return { ...this.snapshot(o), open: true, active: true };
+    const p = this.away(), t = p.queue[p.index] || null, rev = -1 - (this.parkedRev || 0);
+    return JSON.parse(JSON.stringify({ open: true, active: false, queueRev: rev, at: p.at, playing: p.playing, loading: false, ready: !!t, index: p.index, mode: p.mode, position: Math.round(p.pos), duration: t ? t.duration : 0, track: t, queueSize: p.queue.length,
+      ...(o.queue === false ? {} : { queue: p.queue, items: p.queue.map((x, i) => 'p' + rev + '-' + i) }) }));
+  }
+  slotOp(c) {
+    const fail = (reason) => ({ ok: false, reason, message: reason });
+    if (c.op === 'openQueue') {
+      if (this.slot) return { ok: true };
+      this.slot = { active: true, locked: !!c.locked, seeded: c.from === 'current' };
+      this.parked = this.capture(false); if (c.from !== 'current') this.adopt({ queue: [], index: -1, pos: 0, mode: 'loop_all' }, false);
+      return { ok: true };
+    }
+    if (c.op === 'closeQueue') {
+      const s = this.slot, mine = this.parked; this.slot = null; if (!s || !s.active) return { ok: true };
+      const i = s.seeded && this.track ? mine.queue.findIndex((t) => t.id === this.track.id) : -1;
+      if (i >= 0) this.swap({ ...mine, index: i }); else this.adopt(mine, false);
+      return { ok: true };
+    }
+    if (c.op === 'leaveQueue') { if (this.slot) this.use(false, c.play); return { ok: true }; }
+    if (!this.slot) return fail('closed');
+    if (this.slot.active) return null;
+    const p = this.away(), q = p.queue, items = this.view({}).items, fix = (l) => l.map((t) => ({ source: 'netease', ...t }));
+    if (!['play', 'pause', 'seek'].includes(c.op)) this.parkedRev = (this.parkedRev || 0) + 1;
+    switch (c.op) {
+      case 'play': p.playing = true; break;
+      case 'pause': p.playing = false; break;
+      case 'seek': p.pos = c.position; break;
+      case 'playItem': { const i = items.indexOf(c.item); if (i < 0) return fail('not_found'); Object.assign(p, { index: i, pos: c.position || 0, playing: true }); break; }
+      case 'replace': Object.assign(p, { queue: fix(c.tracks), index: c.index, pos: c.position || 0, playing: c.play !== false, mode: c.mode || p.mode }); break;
+      case 'add': { const at = c.after === 'current' ? p.index + 1 : q.length; p.queue = [...q.slice(0, at), ...fix(c.tracks), ...q.slice(at)]; if (p.index < 0) p.index = 0; break; }
+      case 'clearUpcoming': Object.assign(p, { queue: [q[p.index]], index: 0 }); break;
+      default: throw new Error('假播放器没有 ' + c.op);
+    }
+    return { ok: true };
+  }
   async execute(c) {
     await this.clock.sleep(5);
+    if (c.slot) { assert.equal(c.slot, 'room'); const r = this.slotOp(c); if (r) return r; }
     const fail = (reason) => ({ ok: false, reason, message: reason, snapshot: this.snapshot({ queue: false }) });
     const fix = (l) => l.map((t) => ({ source: 'netease', ...t }));
     switch (c.op) {
@@ -179,7 +235,7 @@ class App {
         md5: (s) => crypto.createHash('md5').update(s).digest('hex'),
         aes: ({ data, key, iv, mode }) => { const c = crypto.createCipheriv(mode === 'ecb' ? 'aes-128-ecb' : 'aes-128-cbc', key, mode === 'ecb' ? null : iv); return Buffer.concat([c.update(data, 'utf8'), c.final()]).toString('base64'); },
         store: { get: (k) => (store.has(k) ? JSON.parse(store.get(k)) : null), set: (k, v) => { v == null ? store.delete(k) : store.set(k, JSON.stringify(v)); } },
-        player: { snapshot: (o) => { need('player'); return app.player.snapshot(o); }, execute: (c) => { need('player'); return app.player.execute(JSON.parse(JSON.stringify(c))); } },
+        player: { snapshot: (o) => { need('player'); return o && o.slot ? app.player.view(o) : app.player.snapshot(o); }, execute: (c) => { need('player'); return app.player.execute(JSON.parse(JSON.stringify(c))); } },
         bus: { peers: () => Object.keys(app.regs).filter((x) => x !== id && app.regs[x].onPluginMessage).map((x) => ({ id: x, name: x, version: '1' })),
           send: async (to, topic, data) => { assert.ok(JSON.stringify(data).length < 256 << 10); const r = await app.regs[to].onPluginMessage({ from: app.as || id, topic, data: JSON.parse(JSON.stringify(data)) }); const out = r === undefined ? null : JSON.parse(JSON.stringify(r)); assert.ok(!/tok[AB]|MUSIC_U|csrf/.test(JSON.stringify(out)), '登录信息不能出网易云插件'); return out; } },
         ui: { refresh() {}, toast() {}, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
@@ -192,11 +248,11 @@ class App {
     }
   }
   /** App 被杀掉再打开：脚本状态没了，存储还在 */
-  restart() { this.timers.forEach((t) => this.clock.clear(t)); this.boot(); }
+  restart() { this.timers.forEach((t) => this.clock.clear(t)); if (this.player.slot && this.player.slot.active) { const m = this.player.parked; this.player.slot = null; this.player.adopt(m, false); } this.player.slot = null; this.boot(); }
   get ui() { return this.regs.listen_together; }
   async act(a, value) { const p = this.ui.onAction(a, { value }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
   text() { const out = []; const walk = (n) => { if (n.text) out.push(n.text); if (n.title) out.push(n.title); if (n.label) out.push(n.label); (n.children || []).forEach(walk); }; walk(JSON.parse(JSON.stringify(this.ui.render()))); return out.join('\n'); }
-  play(ids, i = 0) { this.player.put(ids.map((id) => track(id, this.ncm)), i); this.player.load(i, true); }
+  play(ids, i = 0) { this.player.pick(ids.map((id) => track(id, this.ncm)), i); }
   get now() { return { id: this.player.track && this.player.track.id.replace(/^@netease_beta:/, ''), playing: this.player.playing, pos: this.player.position }; }
 }
 const track = (id, source = 'netease') => ({ id: source === 'netease_beta' ? '@netease_beta:' + id : String(id), title: '歌' + id, artist: '歌手', album: '专辑', duration: 60_000, cover: '', source });
@@ -284,8 +340,9 @@ tests['跟听：自己按暂停就不抢，再按播放接着跟'] = async () =>
   B.player.toggle(); await clock.run(5000); assert.equal(B.now.playing, false); assert.match(B.text(), /暂时没在跟/);
   A.player.load(2, true); await clock.run(8000); assert.equal(B.now.id, '500', '暂停期间不跟着换');
   B.player.toggle(); await clock.run(8000); near(A, B, '接着跟');
-  B.play([700, 701]); await clock.run(6000); assert.equal(B.now.id, '700', '自己放别的歌时不抢'); assert.match(B.text(), /你在放别的/);
-  await B.act('follow'); await clock.run(8000); near(A, B, '点「接着跟」');
+  B.play([700, 701]); await clock.run(6000); assert.equal(B.now.id, '700', '自己放别的歌时不抢'); assert.ok(B.now.playing); assert.match(B.text(), /你在听自己的列表/);
+  B.player.use(true); await clock.run(8000); near(A, B, '切回一起听');
+  B.player.next(); await clock.run(6000); assert.match(B.text(), /你在放别的/); await B.act('follow'); await clock.run(8000); near(A, B, '点「接着跟」');
 };
 tests['断网：两边都能自己恢复'] = async () => {
   const { clock, server, A, B } = await setup('nested');
@@ -336,11 +393,36 @@ tests['放本地歌时告诉对方暂停；长列表只发一段'] = async () =>
   A.play(Array.from({ length: 700 }, (_, i) => 500 + i), 300); await clock.run(4000);
   assert.equal(server.room.list.length, 500); assert.ok(server.room.list.includes('800')); assert.doesNotMatch(A.text(), /不是网易云的歌/);
 };
-tests['退出后能换回原来的列表；停用插件时结束房间'] = async () => {
+tests['退出后回到自己原来的列表和位置；停用插件时结束房间'] = async () => {
   const { clock, server, A, B } = await setup('nested', { join: false });
-  B.play([650, 651], 1); await clock.run(5000); await B.act('join', A.copied); await clock.run(4000); await B.act('leave');
-  await B.act('restore'); await clock.run(1000); assert.deepEqual(B.player.queue.map((t) => t.id), ['650', '651']); assert.equal(B.now.id, '651'); assert.equal(B.now.playing, false);
+  B.play([650, 651], 1); await clock.run(5000); const pos = B.now.pos; await B.act('join', A.copied); await clock.run(4000); near(A, B, '进房'); await B.act('leave');
+  await clock.run(1000); assert.deepEqual(B.player.queue.map((t) => t.id), ['650', '651']); assert.equal(B.now.id, '651'); assert.equal(B.now.playing, false); assert.ok(Math.abs(B.now.pos - pos) < 1000, '位置还在');
   await A.act('create'); assert.ok(server.room); A.ui.onLifecycle({ type: 'disable' }); await clock.run(1500); assert.equal(server.room, null);
+};
+tests['跟听时切回自己的列表：各听各的，房间照样挂着，切回来跟上'] = async () => {
+  const { clock, server, A, B } = await setup('nested', { join: false });
+  B.play([650, 651], 1); await clock.run(5000); await B.act('join', A.copied); await clock.run(6000); near(A, B, '进房');
+  await B.act('mine'); await clock.run(3000); assert.equal(B.now.id, '651'); assert.ok(B.now.playing, '自己的列表接着放'); assert.match(B.text(), /房间挂着/);
+  const beats = server.of('heartbeat', 2002).length, loads = B.player.loads;
+  A.player.load(2, true); await clock.run(8000); A.player.toggle(); await clock.run(8000);
+  assert.equal(B.now.id, '651', '对方换歌、暂停都不动自己在听的'); assert.ok(B.now.playing); assert.equal(B.player.loads, loads);
+  A.player.execute({ slot: 'room', op: 'add', tracks: [track(510)], after: 'end' }); A.player.toggle(); await clock.run(20_000);
+  assert.ok(B.player.view({}).queue.some((t) => t.id === '510'), '停着的那份也跟着改列表'); assert.deepEqual(B.player.queue.map((t) => t.id), ['650', '651']);
+  assert.ok(server.of('heartbeat', 2002).length > beats, '没退房，还在报平安'); assert.equal(server.commands(2002).length, 0, '自己的操作不发进房间');
+  B.player.use(true); await clock.run(6000); near(A, B, '切回一起听'); assert.match(B.text(), /正在跟着听/);
+  await B.act('mine'); await clock.run(2000); assert.deepEqual(B.player.queue.map((t) => t.id), ['650', '651']); assert.ok(B.now.playing, '自己的列表和位置没丢');
+};
+tests['房主切回自己的列表：朋友那边不停，到头接着放下一首，切回来接上'] = async () => {
+  const { clock, server, A, B } = await setup('nested');
+  await A.act('mine'); await clock.run(1000); A.player.pick([track(660), track(661)], 0); await clock.run(3000);
+  const n = server.commands(1001).length; assert.equal(A.now.id, '660'); assert.ok(!server.room.list.includes('660'), '自己的列表不进房间');
+  A.player.seek(30_000); A.player.toggle(); await clock.run(4000); assert.equal(server.commands(1001).length, n, '自己拖进度、暂停都不报');
+  assert.ok(B.now.playing); assert.equal(B.now.id, '500');
+  await clock.run(60_000); assert.equal(server.commands(1001).at(-1).targetSongId, 501, '房间那份放完了，报下一首'); assert.equal(B.now.id, '501'); assert.ok(B.now.playing);
+  server.room.cmd = { commandType: 'GOTO', playStatus: 'PLAY', progress: 0, targetSongId: 503, clientSeq: 1, userId: 2002, serverSeq: clock.now }; await clock.run(8000);
+  assert.equal(A.now.id, '660', '朋友换歌也不动自己在听的'); assert.equal(A.player.view({}).track.id, '503');
+  A.player.use(true); await clock.run(3000); assert.equal(A.now.id, '503', '切回一起听'); assert.ok(A.now.playing && A.now.pos > 8000, '接上房间里的进度'); assert.equal(server.commands(1001).length, n + 1, '切来切去不多发指令');
+  await A.act('leave'); await clock.run(1000); assert.equal(server.room, null); assert.equal(A.now.id, '660'); assert.equal(A.now.pos, 30_000, '自己的位置还在');
 };
 tests['排查信息里没有昵称、房间号、用户号和登录信息；别的插件调不动'] = async () => {
   const { server, A, B } = await setup('nested'); await B.act('diag');

@@ -6,7 +6,7 @@
 // @version 0.1.0
 // @api 4
 // @minHost 0.8.0
-// @requires bus, player.execute, player.snapshot, events.on, settings.labs, entries.when
+// @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
 // @permissions storage, player.control
 // @labs true
 // @author NEKOPLAY
@@ -15,12 +15,13 @@
 // @desc:ja NetEase の「一緒に聴く」で友だちと同期再生：部屋を開く、または参加する
 // @details 尝鲜功能：用的是非官方接口，还没有大范围试过，可能不稳定，也可能触发网易云风控，建议先用小号试
 // @details 开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制
-// @details 进朋友的房间：粘贴邀请链接，播放列表换成房间里的，跟着对方放；自己按暂停就先不跟，随时可以接着跟
+// @details 进朋友的房间：粘贴邀请链接，就跟着对方放；自己按暂停就先不跟，随时可以接着跟
+// @details 房间的列表和你自己的分开：随时切回自己的列表单独听，房间照样挂着，切回来接上当前进度
 // @details 只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制
-// @details 装好后在「设置 → 尝鲜功能」打开，侧栏（手机在曲库页）就有入口
+// @details 装好后在「设置 → 尝鲜功能」打开，播放列表顶上就多一个「一起听」
 // @details 需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.1.0 以上并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网
 
-if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.execute')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和带回执的播放命令');
+if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
 
 const VERSION = '0.1.0';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
@@ -37,7 +38,6 @@ let via = SOURCES[0];   // 现在通过哪个音源插件说话
 let room = null;        // 正在的房间
 let busy = '';          // 正在做的事（开房、进房），按钮防连点
 let note = '';          // 房间结束、出错时留在首页的一句话
-let before = null;      // 进房前的播放列表，退出后可以换回去
 let timer = null, ticking = false, again = false;
 let log = [];           // 最近的接口返回（去掉昵称和房间号），排查问题时用户可以复制出来
 let shown = '';
@@ -48,8 +48,16 @@ const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] !== undefined
 const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
 /** 网易云的歌曲号；别的来源返回空。正式版的歌在本体里没有前缀，Beta 的是「@netease_beta:号」 */
 const songKey = (t) => { if (!t || !SOURCES.includes(t.source)) return ''; const id = String(t.id).replace(/^@\w+:/, ''); return /^\d+$/.test(id) ? id : ''; };
-const lite = () => nk.player.snapshot({ queue: false });
-const run = (cmd) => nk.player.execute(cmd);
+/**
+ * 房间放在自己的一份播放队列里（宿主 player.queues），和用户的列表分开。读和写都带上 slot：
+ * 用户切回自己的列表时，这份停着、按时间往下走，命令只改它，不碰用户在听的；切回来就接着出声
+ */
+const SLOT = 'room';
+const lite = () => nk.player.snapshot({ slot: SLOT, queue: false });
+const full = () => nk.player.snapshot({ slot: SLOT });
+const run = (cmd) => nk.player.execute(Object.assign({ slot: SLOT }, cmd));
+/** 用户现在在听的，不管是哪份 */
+const heard = () => nk.player.snapshot({ queue: false });
 const title = (t) => (t && t.title ? '「' + t.title + '」' : '这首歌');
 
 /** 记一条接口返回：昵称、头像、链接换掉，房间号和用户号换成代号 */
@@ -165,6 +173,7 @@ function openRoom(role, roomId, inviterId, me, seq) {
 }
 function closeRoom(why) {
   room = null; saveRoom(); note = why || '';
+  run({ op: 'closeQueue' }).catch(() => {});   // 正在听房间的话，宿主会换回用户自己的列表
   nk.off('onPlayerChange', onChange);
   if (timer != null) { clearInterval(timer); timer = null; }
   repaint();
@@ -179,7 +188,7 @@ async function guard(what, fn) {
 /** 挑一个登录着的音源插件，返回登录的账号 */
 async function whoami(prefer) {
   const all = peers(); if (!all.length) throw new Error(NEED);
-  const now = lite().track, first = prefer || (now && now.source);
+  const now = heard().track, first = prefer || (now && now.source);
   for (const id of all.sort((a, b) => (b === first) - (a === first))) {
     const a = await nk.bus.send(id, 'me', {});
     if (a && a.uid) { via = id; return a; }
@@ -189,7 +198,7 @@ async function whoami(prefer) {
 
 async function create() {
   const me = await whoami();
-  if (!songKey(lite().track)) throw new Error('先放一首网易云的歌');
+  if (!songKey(heard().track)) throw new Error('先放一首网易云的歌');
   const cur = readRoom(await call('status'));
   if (cur.inRoom && cur.roomId) {
     if (!(await nk.ui.confirm('你已经在一个房间里', '要结束那个房间，再开一个新的吗？', { ok: '结束并新开' }))) return {};
@@ -199,6 +208,7 @@ async function create() {
   if (!r.roomId) throw new Error('网易云没有给出房间号');
   openRoom('host', r.roomId, me.uid, me.uid);
   room.users = r.users || [];
+  await run({ op: 'openQueue', from: 'current' });   // 照着现在的列表开，声音不断
   await tick();
   return { toast: '房间开好了，把邀请发给朋友' };
 }
@@ -207,9 +217,8 @@ async function join(text) {
   const inv = await readInvite(text);
   if (inv.inviterId === me.uid) throw new Error('这是你自己的邀请，要让朋友来打开');
   await call('accept', inv);
-  const s = nk.player.snapshot();
-  before = s.queueSize ? { tracks: s.queue, index: Math.max(0, s.index), position: s.position, mode: s.mode } : null;
   openRoom('guest', inv.roomId, inv.inviterId, me.uid);
+  await run({ op: 'openQueue', locked: true });
   await tick();
   return { toast: '已经进房' };
 }
@@ -228,8 +237,19 @@ async function resume() {
   if (me.uid !== old.me || s.inRoom === false || (s.roomId && s.roomId !== old.roomId)) { nk.store.set('room', null); return { toast: '上次的房间已经结束了' }; }
   openRoom(old.role, old.roomId, old.inviterId, old.me, old.seq);
   if (s.users) room.users = s.users;
+  if (old.role === 'guest') await run({ op: 'openQueue', locked: true }); else await reopen(room);
   await tick();
   return { toast: '已经回到房间' };
+}
+
+/** 房主重开应用：列表和进度照房间里现在的接上；读不到就照着本机正在放的列表 */
+async function reopen(r) {
+  const d = await call('pull', { roomId: r.roomId }), cmd = readCommand(d, Date.now() + r.skew), tracks = await songs(readList(d));
+  if (room !== r) return;
+  if (!tracks.length) { await run({ op: 'openQueue', from: 'current' }); return; }
+  const i = cmd ? tracks.findIndex((t) => songKey(t) === cmd.songId) : -1;
+  await run({ op: 'openQueue' });
+  await run({ op: 'replace', tracks, index: Math.max(0, i), position: i >= 0 ? Math.round(Math.max(0, targetPos(cmd.at ? cmd : Object.assign(cmd, { playing: false }), tracks[i].duration))) : 0, mode: 'loop_all', play: i >= 0 && cmd.playing });
 }
 
 // ---------- 主循环 ----------
@@ -304,12 +324,12 @@ async function hostPush(r) {
   const fresh = !last || last.id !== id;
   if (s.loading) { r.loadAt = r.loadAt || Date.now(); if (Date.now() - r.loadAt < 4000) return; } else r.loadAt = 0;
   if (s.queueRev !== r.sentRev || !r.sent || !r.sent.has(id)) {
-    const full = nk.player.snapshot(), ids = windowOf(full);
+    const all = full(), ids = windowOf(all);
     if (ids.length && (!r.sent || ids.join() !== r.list)) {
       await call('list', { roomId: r.roomId, userId: num(r.me), version: r.seq++, ids }); if (room !== r) return;
       r.list = ids.join(); r.sent = new Set(ids);
     }
-    r.sentRev = full.queueRev;
+    r.sentRev = all.queueRev;
   }
   const now = { id, playing: !!(s.playing || s.loading), pos: Math.round(s.position), at: s.at };
   if (fresh) await command(r, 'GOTO', now);
@@ -355,14 +375,14 @@ async function apply(r, cmd) {
   if (!cmd.at) cmd.at = Date.now() + r.skew;
   r.quiet = Date.now() + 60000;   // 这段时间里播放器的变化是自己弄的
   try {
-    let s = nk.player.snapshot();
+    let s = full();
     if (songKey(s.track) !== cmd.songId || (!s.ready && !s.loading)) {
       let i = s.queue.findIndex((t) => songKey(t) === cmd.songId);
       if (i < 0) {
         const [t] = await songs([cmd.songId]); if (room !== r) return;
         if (!t) return missing(r, cmd, '房间里正在放的歌在网易云找不到了');
         await run({ op: 'add', tracks: [t], after: 'current' });
-        s = nk.player.snapshot(); i = s.queue.findIndex((x) => songKey(x) === cmd.songId);
+        s = full(); i = s.queue.findIndex((x) => songKey(x) === cmd.songId);
         if (i < 0) return missing(r, cmd, '没能把' + title(t) + '加进播放列表');
       }
       const t = s.queue[i], pos = Math.max(0, targetPos(cmd, t.duration));
@@ -429,8 +449,10 @@ async function follow(r, ids, cmd) {
 }
 /** 看看用户自己有没有动过播放器：动了就先不跟，免得和他抢 */
 function guestWatch(r) {
-  if (Date.now() < r.quiet || !r.want) return;
   const s = lite(), id = songKey(s.track);
+  // 用户在听自己的列表：房间这份照样跟着对方，切走、切回来时都按最新的指令重新对一次
+  if (!s.active !== !!r.away) { r.away = !s.active; rejoin(r); return; }
+  if (r.away || Date.now() < r.quiet || !r.want) return;
   if (s.loading) return;
   if (r.held) {
     // 自己按暂停之后又按了播放：接着跟
@@ -450,12 +472,12 @@ function guestWatch(r) {
 }
 function rejoin(r) { r.held = ''; r.want = null; r.key = ''; r.fail = ''; r.pullAt = 0; if (r.role === 'guest' && r.list && !r.list.split(',').includes(songKey(lite().track))) r.list = ''; again = true; }
 
-// ---------- 页面 ----------
+// ---------- 播放列表里的那一块 ----------
 function view() {
-  if (!room) return { state: 'idle', note, busy, old: !!nk.store.get('room'), before: !!before };
-  const r = room;
-  const state = r.fails ? '重连中' : r.role === 'host' ? '房间开着' : r.held ? '暂时没在跟' : r.fail ? '等下一首' : '正在跟着听';
-  return { state, role: r.role, users: r.users, warn: r.warn, fail: r.fail, held: r.held, lost: r.lost || 0, busy };
+  if (!room) return { state: 'idle', note, busy, old: !!nk.store.get('room') };
+  const r = room, away = !lite().active;
+  const state = r.fails ? '重连中' : r.role === 'host' ? '房间开着' : away ? '房间挂着' : r.held ? '暂时没在跟' : r.fail ? '等下一首' : '正在跟着听';
+  return { state, role: r.role, users: r.users, warn: r.warn, fail: r.fail, held: r.held, lost: r.lost || 0, away, busy };
 }
 /** 内容真的变了才重画，不跟着每秒的检查闪 */
 function repaint() { const v = JSON.stringify(view()); if (v !== shown) { shown = v; nk.ui.refresh(); } }
@@ -463,41 +485,41 @@ function repaint() { const v = JSON.stringify(view()); if (v !== shown) { shown 
 const text = (t, o) => Object.assign({ type: 'text', text: t, size: 14 }, o);
 const button = (t, action, primary) => ({ type: 'button', text: t, action, primary: !!primary });
 
+const row = (...children) => ({ type: 'row', gap: 8, children });
+
 function page() {
-  const v = view(), kids = [{ type: 'tag', text: 'TOGETHER' }];
-  const bad = room || peers().length ? '' : NEED;
-  kids.push(text(v.state === 'idle' ? '一起听' : v.state, { size: 28, weight: 800 }));
+  const v = view(), kids = [];
+  if (v.state !== 'idle') kids.push(text(v.state, { size: 20, weight: 800 }));
   if (v.busy) kids.push(text('正在' + v.busy + '…', { tone: 'sub' }));
   if (!room) {
     if (v.note) kids.push(text(v.note, { tone: 'primary' }));
-    if (bad) { kids.push(text(bad, { tone: 'bad' }), button('插件中心', 'plugins')); return kids; }
-    if (v.old) kids.push({ type: 'row', gap: 8, children: [button('回到上次的房间', 'resume', true), button('不用了', 'forget')] }, { type: 'divider' });
-    kids.push({ type: 'row', gap: 8, children: [button('开房间', 'create', !v.old)] });
-    kids.push({ type: 'input', label: '进朋友的房间', hint: '粘贴邀请链接', submit: '进房', action: 'join' });
-    if (v.before) kids.push({ type: 'divider' }, button('换回进房前的列表', 'restore'));
+    if (!peers().length) return kids.concat(text(NEED, { tone: 'bad' }), button('插件中心', 'plugins'));
+    if (v.old) kids.push(row(button('回到上次的房间', 'resume', true), button('不用了', 'forget')));
+    kids.push(row(button('开房间', 'create', !v.old)), { type: 'input', label: '进朋友的房间', hint: '粘贴邀请链接', submit: '进房', action: 'join' });
     if (log.length) kids.push(button('复制排查信息', 'diag'));
     return kids;
   }
+  const others = v.users.filter((u) => u.uid !== room.me).map((u) => u.name || '听众');
+  kids.push(text(others.length ? '和 ' + others.join('、') + ' 一起听' : '等朋友进来', { tone: 'sub' }));
+  if (v.away) kids.push(text('你在听自己的列表，房间里继续放', { tone: 'sub' }));
   if (v.warn) kids.push(text(v.warn, { tone: 'bad' }));
   if (v.fail) kids.push(text(v.fail, { tone: 'bad' }));
-  if (v.held === 'pause') kids.push(text('你按了暂停', { tone: 'sub' }));
-  if (v.held === 'other') kids.push(text('你在放别的', { tone: 'sub' }));
+  if (v.held) kids.push(text(v.held === 'pause' ? '你按了暂停' : '你在放别的', { tone: 'sub' }));
   if (v.lost) kids.push(text('有 ' + v.lost + ' 首查不到，已经跳过', { tone: 'sub' }));
-  kids.push({ type: 'row', gap: 8, children: room.role === 'host'
-    ? [button('复制邀请链接', 'copy', true), button('二维码', 'qr'), button('结束房间', 'leave')]
-    : [v.held ? button('接着跟', 'follow', true) : button('先不跟', 'hold'), button('退出房间', 'leave')] });
-  if (room.role === 'host') kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
-  if (v.users.length) kids.push({ type: 'divider' }, { type: 'column', gap: 0, children: v.users.map((u) => ({ type: 'item', title: u.name || '听众', cover: u.avatar || undefined, icon: 'user', trailing: u.uid === room.me ? '我' : '' })) });
-  kids.push(button('复制排查信息', 'diag'));
+  const host = room.role === 'host';
+  if (host) kids.push(row(button('复制邀请链接', 'copy', true), button('二维码', 'qr')));
+  if (v.held) kids.push(row(button('接着跟', 'follow', true)));
+  kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), button(host ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
+  if (host) kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
   return kids;
 }
 
 nk.registerFeature({
-  // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后侧栏 / 曲库页才露出入口，关掉时顺便退出房间
+  // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后播放列表顶上才有「一起听」，关掉时顺便退出房间
   settings: [{ section: 'labs', key: 'together', type: 'switch', title: '一起听', default: false, action: 'enable' }],
-  entries: [{ id: 'together', title: '一起听', icon: 'user', where: ['nav'], visibleWhen: '$store.together' }],
+  queues: [{ id: SLOT, title: '一起听', visibleWhen: '$store.together' }],
 
-  render() { shown = JSON.stringify(view()); return { type: 'column', gap: 16, children: page() }; },
+  render() { shown = JSON.stringify(view()); return { type: 'column', gap: 12, children: page() }; },
 
   async onAction(a, p) {
     switch (a) {
@@ -511,13 +533,8 @@ nk.registerFeature({
       case 'copy': if (room) nk.ui.copy(inviteUrl()); return { refresh: false };
       case 'qr': if (room) nk.ui.qr.show(inviteUrl(), { title: '让朋友扫码进房' }).catch((e) => nk.log(String(e.message || e))); return { refresh: false };
       case 'friend': nk.store.set('friend', !!(p && p.value)); return { refresh: false };
-      case 'hold': if (room) room.held = 'hold'; return {};
+      case 'mine': if (room) await run({ op: 'leaveQueue', play: true }); return {};
       case 'follow': if (room) { rejoin(room); await tick(); } return {};
-      case 'restore': {
-        const b = before; before = null;
-        if (b) await run({ op: 'replace', tracks: b.tracks, index: b.index, position: Math.round(b.position), mode: b.mode === 'heartbeat' ? 'loop_all' : b.mode, play: false });
-        return {};
-      }
       case 'diag':
         nk.ui.copy(['一起听 ' + VERSION + ' · NEKOPLAY ' + nk.host.version + ' · ' + nk.host.platform, '状态 ' + JSON.stringify(Object.assign(view(), { users: room ? room.users.length : 0 }))].concat(log.map((x) => x.at + ' ' + x.line)).join('\n'));
         return { refresh: false };
