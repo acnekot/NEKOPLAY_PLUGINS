@@ -60,7 +60,8 @@ const b64hex = (s) => {
   for (const ch of s) { const v = T.indexOf(ch); if (v < 0) break; n = (n << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out += ((n >> bits) & 255).toString(16).padStart(2, '0'); n &= (1 << bits) - 1; } }
   return out.toUpperCase();
 };
-async function eapi(path, data) {
+/** 发一个 eapi 请求，返回码不在这里判断：{ j, now }，now 是响应头里的服务器时间（毫秒，拿不到是 0） */
+async function eapiRaw(path, data) {
   const pick = (k) => (new RegExp('(?:^|;\\s*)' + k + '=([^;\\s]+)').exec(cookie()) || [])[1];
   const header = {
     osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: nk.md5(cookie() || 'nekoplay').toUpperCase(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
@@ -75,6 +76,11 @@ async function eapi(path, data) {
   });
   if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
   let j; try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
+  const t = Date.parse((r.headers.date || [])[0] || '');
+  return { j, now: t > 0 ? t : 0 };
+}
+async function eapi(path, data) {
+  const { j } = await eapiRaw(path, data);
   const c = j.code === undefined ? 200 : j.code;
   if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
   if (c === 301) throw new Error('请先登录网易云');
@@ -175,37 +181,6 @@ const weblog = (action, json) => api('/weapi/feedback/weblog', { logs: JSON.stri
 // 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/listentogether_*.js；除 status 外它都走客户端加密（eapi）
 const TOGETHER_PEER = 'listen_together';
 const LT = '/api/listen/together/';
-const PC_UA = 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117';
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-function b64ToHex(b64) {
-  let out = '', buf = 0, bits = 0;
-  for (const ch of b64) {
-    const v = B64.indexOf(ch); if (v < 0) continue;
-    buf = ((buf << 6) | v) & 0xffff; bits += 6;
-    if (bits >= 8) { bits -= 8; out += ((buf >> bits) & 0xff).toString(16).padStart(2, '0'); }
-  }
-  return out.toUpperCase();
-}
-function deviceId() {
-  let d = nk.store.get('ltDevice');
-  if (!d) { d = ''; while (d.length < 32) d += Math.floor(Math.random() * 16).toString(16); d = d.toUpperCase(); nk.store.set('ltDevice', d); }
-  return d;
-}
-const cookieOf = (name) => (new RegExp('(?:^|;\\s*)' + name + '=([^;\\s]+)').exec(cookie()) || [])[1] || '';
-async function eapi(path, data) {
-  const head = {
-    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: deviceId(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
-    buildver: String(Math.floor(Date.now() / 1000)), resolution: '1920x1080', __csrf: csrf(), channel: 'netease',
-    requestId: Date.now() + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'), MUSIC_U: cookieOf('MUSIC_U'),
-  };
-  const text = JSON.stringify(Object.assign({}, data, { e_r: false, header: head }));
-  const sum = nk.md5('nobody' + path + 'use' + text + 'md5forencrypt');
-  const params = b64ToHex(nk.aes({ data: [path, text, sum].join('-36cd479b6b5-'), key: 'e82ckenh8dichen8', mode: 'ecb' }));
-  return nk.http({
-    url: 'https://interfacepc.music.163.com/eapi/' + path.slice(5), form: { params },
-    headers: { 'User-Agent': PC_UA, Cookie: Object.keys(head).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(head[k])).join('; ') },
-  });
-}
 const TOGETHER = {
   status: () => ['status/get', {}, true],
   create: () => ['room/create', { refer: 'songplay_more' }],
@@ -223,17 +198,10 @@ const TOGETHER = {
 async function together(op, d) {
   if (!loggedIn()) return { ok: false, code: 301, message: '请先登录网易云音乐', data: null, now: 0 };
   const [path, body, web] = TOGETHER[op](d || {});
-  let j, now = 0;
-  if (web) j = (await raw('/weapi/' + LT.slice(5) + path, body)).j;
-  else {
-    const r = await eapi(LT + path, body);
-    if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
-    try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
-    const t = Date.parse(r.header('date') || ''); if (t > 0) now = t;
-  }
+  const { j, now } = web ? await raw('/weapi/' + LT.slice(5) + path, body) : await eapiRaw(LT + path, body);
   const code = Number(j.code === undefined ? 200 : j.code);
   const risk = code === -460 || code === -462;
-  return { ok: code === 200, code, message: risk ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now };
+  return { ok: code === 200, code, message: risk ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now: now || 0 };
 }
 /** 分享出来的短链接只看它跳到哪，不打开页面；只认网易自己的域名 */
 async function resolveShare(url) {
