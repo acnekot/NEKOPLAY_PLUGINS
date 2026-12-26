@@ -39,6 +39,10 @@ for f in sorted(os.listdir(here)):
     # @labs true：开关在 设置 → 尝鲜功能 里的插件，没装时那一页也列出来
     if meta.get('labs', '').lower() == 'true':
         it['labs'] = True
+    # @replaces 旧插件：已经并进这个插件的，没装过的人在「发现」里看不到它们，装着的照样能更新
+    old = [x.strip() for x in meta.get('replaces', '').split(',') if x.strip()]
+    if old:
+        it['replaces'] = old
     if details:
         it['details'] = '\n'.join(details)
     shots = [s.strip() for s in meta.get('screenshots', '').split(',') if s.strip()]

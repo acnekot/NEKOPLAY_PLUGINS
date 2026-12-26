@@ -1,32 +1,26 @@
 // @id netease_beta
-// @name 网易云音乐 Beta
-// @name:en NetEase Cloud Music Beta
-// @name:ja NetEase Cloud Music Beta
+// @name 网易云音乐 Beta（已停更）
+// @name:en NetEase Cloud Music Beta (retired)
+// @name:ja NetEase Cloud Music Beta（更新終了）
 // @type source
-// @version 2.4.0
+// @version 2.5.0
 // @minHost 0.8.0
 // @permissions network, storage
 // @hosts music.163.com, interface.music.163.com, interface3.music.163.com, api2.music.163.com, 127.net, 163cn.tv
 // @playbackSession vip
 // @author NEKOPLAY
-// @desc 网易云音源 Beta：EAPI/WEAPI 双通道、Batch 合并、新版搜索、全量 1.8 能力、独立 VIP 播放会话与凭据迁移
-// @desc:en NetEase Beta source: EAPI/WEAPI dual-channel, batch requests, upgraded search/comments, full v1.8 features, isolated VIP playback session & account migration
-// @desc:ja NetEase Beta 音源：EAPI/WEAPI デュアル通信、Batch 結合、検索・コメント刷新、v1.8 全機能、独立 VIP 再生セッションとアカウント移行
-// @details EAPI（interface.music.163.com）+ WEAPI 双通道自动切换与多节点容灾，可手动切换通道与刷新登录态
-// @details Batch 批量合并请求、新版搜索免二次补全、评论 / 榜单 / 电台 / 歌手 / 歌词接口升级
-// @details 完整包含正式版 1.8.0 全部功能：私人 FM 六模式、风格日推、心动模式、会员信息、编辑个人资料与自建歌单、关注粉丝、音乐百科与副歌片段
-// @details 补全 0.8.x 底座能力：独立 VIP 播放会话（@playbackSession vip）、单曲跨设备校验（track）、逐账号加密迁移
-// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
-// @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
-// @details:en Dual-channel EAPI + WEAPI transport with multi-host failover and batch request merging
-// @details:en Upgraded search, comments, toplists, artist, radio, lyrics, and song wiki endpoints
-// @details:en Includes all v1.8.0 features plus isolated VIP playback session, cross-device track verification, and encrypted account migration
+// @desc 已经并进「网易云音乐」2.0，不再更新；装着的还能用，设置页里可以把登录搬过去
+// @desc:en Merged into NetEase Cloud Music 2.0 and no longer updated; it keeps working, and its settings page can move your login over
+// @desc:ja NetEase Cloud Music 2.0 に統合され、更新は終了しました。今のまま使え、設定ページからログインを移せます
+// @details 双接口、会员播放账号、新版搜索和评论都在「网易云音乐」2.0 里
+// @details 怎么换：先装上或更新「网易云音乐」，在这个插件的设置页点「搬过去」，再停用或删掉它
+// @details 会员播放账号存在系统密钥库里，搬不走，要到「网易云音乐」的设置页重新扫一次码
+// @details 用这个插件存过的歌：新版 NEKOPLAY 里会自动改由「网易云音乐」播放；旧版 NEKOPLAY 先别删，留着就能放
 // @screenshots screenshots/netease-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
 //
-// Beta 独立插件（@id netease_beta），可与正式版 netease 并存测试；
-// 若希望直接覆盖正式版（沿用无前缀旧曲目 ID），可将文件头 @id 改为 netease 后导入。
+// 最后一版：内容已经并进 netease.js，这里只留给已经装了的人用，不再加功能。
 
 // ---------- 加密常量（EAPI + WEAPI） ----------
 const EAPI_KEY = 'e82ckenh8dichen8';
@@ -259,10 +253,13 @@ function isRiskCode(code) {
   return code === -460 || code === -462;
 }
 
+const WRITES = /^(homepage\/daily\/song\/tag\/save|radio\/(like|trash\/add)|v1\/comment\/|(v1\/)?resource\/comments\/(add|reply)|user\/(profile\/update|avatar\/upload|(del)?follow\/)|playlist\/(create|remove|update\/|desc\/|cover\/|(un)?subscribe|manipulate\/|track\/)|(artist|album)\/(un)?sub$|point\/|feedback\/)/;
 async function raw(path, data, opt) {
   const o = opt || {};
   const mode = o.channel || transportMode();
   if (mode === 'weapi') return rawWeapi(path, data, o);
+  // 改数据的只发一次：换节点、换通道重发可能做两遍
+  if (WRITES.test(normalizeRel(path))) return rawEapi(path, data, o);
 
   const hosts = [primaryHost()];
   if (mode === 'auto') {
@@ -605,6 +602,23 @@ const dmUser = (u) => { const b = userBrief(u); return { uid: b.uid, name: b.nam
 const dmList = (j, ...keys) => { const d = dmObj(j.data) || {}; for (const k of keys) { if (Array.isArray(j[k])) return j[k]; if (Array.isArray(d[k])) return d[k]; } return Array.isArray(j.data) ? j.data : []; };
 const dmMore = (j) => !!(j.more !== undefined ? j.more : (dmObj(j.data) || {}).more);
 function dmLogin() { if (!loggedIn()) throw new Error('请先登录网易云'); }
+
+// ---------- 换回正式版 ----------
+const MAIN = 'netease';
+const moveText = () => '点「搬过去」会把登录和设置交给「网易云音乐」，然后停用或删掉这个插件就行。会员播放账号要在那边重新扫码。'
+  + (nk.host.has('plugins.replaces') ? '用它存过的歌会改由「网易云音乐」播放。' : '用它存过的歌要等 NEKOPLAY 更新后才能改由「网易云音乐」播放，在那之前先别删。');
+async function moveOver() {
+  const to = nk.host.has('bus') ? nk.bus.peers().find((x) => x.id === MAIN) : null;
+  if (!to || parseInt(to.version, 10) < 2) return { toast: to ? '先把「网易云音乐」更新到 2.0' : '先装上并打开「网易云音乐」', open: 'plugins' };
+  const r = await nk.bus.send(MAIN, 'beta.move', { cookie: loggedIn() ? storedCookie() : '', transport: transportMode(), allowTrial: allowTrial() });
+  if (!r || !r.ok) return { toast: '没搬成，稍后再试' };
+  const who = r.name ? '（' + r.name + '）' : '';
+  return { toast: r.login === 'moved' ? '登录已经搬过去' + who + '，现在可以停用或删掉 Beta' : r.login === 'kept' ? '「网易云音乐」已经登录着' + who + '，没有改动它' : '设置已经搬过去，到「网易云音乐」登录就行' };
+}
+/** 更新到这一版后提示一次 */
+function tellOnce() {
+  try { if (safeStoreGet('toldMoved', false) || !loggedIn()) return; nk.store.set('toldMoved', true); nk.ui.toast('网易云音乐 Beta 已并进「网易云音乐」，到插件里打开它的设置页就能搬过去'); } catch (e) { /* 提示不出来不影响用 */ }
+}
 
 nk.register({
   // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
@@ -964,6 +978,7 @@ nk.register({
     try {
       await api(`v1/resource/comments/${replyTo ? 'reply' : 'add'}`, d);
     } catch (e) {
+      if (!e.apiCode) throw e;   // 没连上时不知道发没发出去，不再发一遍
       await api(`resource/comments/${replyTo ? 'reply' : 'add'}`, d);
     }
   },
@@ -971,6 +986,7 @@ nk.register({
   // ---------- 账号 / 资料 / 会员 / 歌单管理 / 凭据迁移 ----------
   async account() {
     if (!loggedIn()) return null;
+    tellOnce();
     const { j } = await raw('w/nuser/account/get', {});
     if (isRiskCode(j.code)) throw new Error('被网易云风控拦截（' + j.code + '），稍后再试');
     if (j.code === 301 || !j.profile) {
@@ -1321,7 +1337,7 @@ nk.register({
   },
   async setCookie(text) { saveCookie(text); return { state: 'done' }; },
   async logout() {
-    if (loggedIn()) try { await raw('logout', {}); } catch (e) {}
+    // 只清本机的：登录可能已经搬到「网易云音乐」，在服务器上退出会把那边一起登出
     nk.store.set('cookie', null);
     uidCache = null;
   },
@@ -1346,6 +1362,15 @@ nk.register({
     }[vipState] || vipState;
 
     const children = [
+      {
+        type: 'card',
+        gap: 10,
+        children: [
+          { type: 'text', text: '已经并进「网易云音乐」2.0', weight: 700, size: 16 },
+          { type: 'text', text: moveText(), tone: 'sub', size: 13 },
+          { type: 'row', gap: 8, children: [{ type: 'button', text: '搬过去', primary: true, action: 'moveOver' }] },
+        ],
+      },
       {
         type: 'card',
         gap: 10,
@@ -1422,6 +1447,7 @@ nk.register({
   async onAction(action, payload) {
     const p = payload || {};
     switch (action) {
+      case 'moveOver': return moveOver();
       case 'setTransport':
         nk.store.set('transport', String(p.value || 'auto'));
         return { toast: '已切换请求通道', refresh: true };
