@@ -55,6 +55,15 @@ node smoke-test.mjs
 cd ../NEKOPLAY/desktop && NEKOPLAY_PLUGINS_DIR=../../NEKOPLAY_PLUGINS ./gradlew test --tests '*PluginRepoTest*'
 ```
 
+6. `smoke-test.mjs` 里的节点数、嵌套深度等上限是从本体抄过来的，用下面的命令核对是否和本体一致（默认拉取本体 main 分支；设置 `NEKOPLAY_DIR` 可以改读本地本体仓库）：
+
+```bash
+node check-host-sync.mjs
+NEKOPLAY_DIR=../NEKOPLAY node check-host-sync.mjs
+```
+
+以上检查 CI 每次提交和每天定时都会跑，也可以在 Actions 里手动运行。
+
 ## 许可与免责声明
 
 本仓库内的插件脚本按 MIT 协议开源，与 NEKOPLAY 主程序相互独立；脚本仅用于演示 NEKOPLAY 插件接口规范，不隶属于任何第三方服务，亦不提供任何音频文件的托管或分发。
