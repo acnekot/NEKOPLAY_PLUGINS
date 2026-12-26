@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// 网易云两条接口（客户端 / 网页）的测试：每个功能在两条上各跑一遍、自动切换、歇多久、改数据不重发、会员播放账号、从 Beta 搬过来。
+// 假服务和假时钟，不联网。样本是按已知返回格式写的，不是真账号录的：说明不了网易云现在一定这样返回。
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const run = (make, alg, key, iv, buf) => { const c = make(alg, key, iv); return Buffer.concat([c.update(buf), c.final()]); };
+const enc = (alg, key, iv, buf) => run(crypto.createCipheriv, alg, key, iv, buf), dec = (alg, key, iv, buf) => run(crypto.createDecipheriv, alg, key, iv, buf);
+const md5 = (s) => crypto.createHash('md5').update(s).digest('hex');
+const plain = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+function open(o) {
+  const u = new URL(o.url);
+  if (u.pathname.startsWith('/weapi/')) {
+    const inner = dec('aes-128-cbc', 'nK7qPz3Wm9XvL2tR', '0102030405060708', Buffer.from(o.form.params, 'base64')).toString();
+    return { ch: 'weapi', host: u.host, path: u.pathname.slice(7), data: JSON.parse(dec('aes-128-cbc', '0CoJUm6Qyw8W8jud', '0102030405060708', Buffer.from(inner, 'base64')).toString()) };
+  }
+  if (u.pathname.startsWith('/eapi/')) {
+    const [path, text, digest] = dec('aes-128-ecb', 'e82ckenh8dichen8', null, Buffer.from(o.form.params, 'hex')).toString().split('-36cd479b6b5-');
+    assert.equal(path, u.pathname.replace('/eapi/', '/api/')); assert.equal(digest, md5('nobody' + path + 'use' + text + 'md5forencrypt'));
+    const data = JSON.parse(text); data.header = JSON.parse(data.header);
+    return { ch: 'eapi', host: u.host, path: u.pathname.slice(6), data };
+  }
+  return { ch: '', host: u.host, path: u.host + u.pathname, data: null };
+}
+
+const read = (f) => fs.readFileSync(new URL('./' + f, import.meta.url), 'utf8'), SRC = read('netease.js'), BETA = read('netease_beta.js');
+const NET = { fail: '网络错误：Unable to resolve host' };
+/** replies：{ 路径: 返回 或 (请求) => 返回 }；down：没连上的接口；返回 NET 表示这次没连上 */
+function load(replies = {}, { store = {}, slot = true, ecb = true, auth = {}, src = SRC, extra = {} } = {}) {
+  let now = Date.UTC(2026, 11, 27, 3, 0, 0);
+  class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } }
+  const kv = { cookie: 'MUSIC_U=u1; __csrf=c1', ...store }, log = [], sent = [], down = new Set();
+  const nk = {
+    register(s) { nk.source = s; }, log(...a) { sent.push(a.join(' ')); }, md5,
+    aes(o) { if (o.mode === 'ecb') { if (!ecb) throw new Error('不支持 ecb'); return enc('aes-128-ecb', o.key, null, Buffer.from(o.data)).toString('base64'); } return enc('aes-128-cbc', o.key, o.iv, Buffer.from(o.data)).toString('base64'); },
+    store: { get: (k) => (k in kv && kv[k] != null ? plain(kv[k]) : null), set: (k, v) => { if (v == null) delete kv[k]; else kv[k] = plain(v); } },
+    host: { has: (n) => slot || !/^(auth|source)\./.test(n), level: () => 1 }, ui: { copy(t) { nk.copied = t; } },
+    auth: { status: async () => ({ state: 'empty' }), open: (o) => ({ auth: { op: 'open', ...o } }), remove: (s) => ({ auth: { op: 'remove', slot: s } }), ...auth }, ...extra,
+    async http(o) {
+      const r = open(o); log.push({ ...r, req: o });
+      if (down.has(r.ch)) throw new Error(NET.fail);
+      const hit = replies[r.path], body = typeof hit === 'function' ? await hit(r) : hit;
+      if (body === undefined) throw new Error('测试没准备这个接口：' + r.path);
+      if (body === NET) throw new Error(NET.fail);
+      const { __status: status = 200, __cookie: ck = [], __text: text, ...rest } = body;
+      return { status, headers: { 'set-cookie': ck }, header: () => null, json: () => (text === undefined ? rest : JSON.parse(text)) };
+    },
+  };
+  vm.runInNewContext(src, { nk, console, setTimeout, clearTimeout, Date: FakeDate });
+  return { s: nk.source, log, kv, down, sent, nk, wait: (min) => { now += min * 60000; }, chs: () => log.splice(0).map((l) => l.ch) };
+}
+const risk = { code: -460 };
+
+const song = { id: 5, name: '歌', ar: [{ id: 6, name: '人' }], al: { id: 7, name: '专', picUrl: 'http://p1.music.126.net/a.jpg' }, dt: 1000, fee: 0 };
+const user = { userId: 1001, nickname: '甲', avatarUrl: 'http://p1.music.126.net/w.jpg', birthday: 0, gender: 1 }, list = { id: 9, name: '单', trackCount: 1, coverImgUrl: 'http://p1.music.126.net/c.jpg', trackIds: [{ id: 5 }], creator: user };
+const ok = (o) => ({ code: 200, ...o }), cmt = { commentId: 1, user, content: '好', time: 9, likedCount: 1 };
+/** 两条接口共用的假网易云：路径 → 返回（客户端和网页后面是同一批数据） */
+const SERVER = {
+  'cloudsearch/pc': ({ data }) => ok({ result: { songs: [song], albums: [{ id: 7, name: '专' }], artists: [{ id: 6, name: '人' }], playlists: [list], userprofiles: [user] }[data.type] || { songs: [song], albums: [{ id: 7, name: '专' }], artists: [{ id: 6, name: '人' }], playlists: [list], userprofiles: [user] } }),
+  'search/suggest/keyword': ok({ result: { allMatch: [{ keyword: '歌' }] } }), 'hotsearchlist/get': ok({ data: [{ searchWord: '热' }] }), 'v3/song/detail': ok({ songs: [song] }),
+  'song/enhance/player/url/v1': ({ data }) => ok({ data: [{ id: 5, url: 'http://m1.music.126.net/x.flac', type: 'FLAC', br: 999000, level: data.level, fee: 0 }] }),
+  'song/lyric': ok({ lrc: { lyric: '[00:01]词' }, yrc: { lyric: '[1,2](1,2,0)词' } }), 'v6/playlist/detail': ok({ playlist: { ...list, subscribed: true, description: '介绍' } }),
+  'v1/album/7': ok({ album: { id: 7, name: '专', picUrl: 'http://p1.music.126.net/a.jpg' }, songs: [song] }), 'v1/artist/6': ok({ artist: { id: 6, name: '人' }, hotSongs: [song] }), 'artist/albums/6': ok({ hotAlbums: [{ id: 7, name: '专' }], more: false }),
+  'v1/user/detail/1001': ok({ profile: user, level: 9 }), 'user/getfollows/1001': ok({ follow: [user], more: true }), 'user/getfolloweds': ok({ followeds: [user] }), 'user/getfolloweds/1001': ok({ followeds: [user] }), 'user/playlist': ok({ playlist: [list] }),
+  'v3/discovery/recommend/songs': ok({ data: { dailySongs: [song] } }), 'v1/radio/get': ok({ data: [song] }), toplist: ok({ list: [list] }), 'personalized/playlist': ok({ result: [list] }),
+  'playlist/catalogue': ok({ sub: [{ name: '华语', hot: true }] }), 'playlist/list': ok({ playlists: [list], more: true }), 'album/new': ok({ albums: [{ id: 7, name: '专' }] }), 'v1/discovery/new/songs': ok({ data: [song] }),
+  'discovery/recommend/songs/history/recent': ok({ data: { dates: ['2026-12-26'] } }), 'discovery/recommend/songs/history/detail': ok({ data: { songs: [song] } }),
+  'homepage/daily/song/config/get': ok({ data: { categorys: [{ categoryId: 1, categoryName: '曲风', tagVOList: [{ tagId: 2, tagName: '流行' }] }] } }), 'homepage/category/daily/song/list': ok({ data: { dailySongs: [song] } }), 'homepage/daily/song/tag/save': ok({ data: {} }),
+  'playmode/intelligence/list': ok({ data: [{ songInfo: song, recommended: true }] }), 'v1/discovery/simiSong': ok({ songs: [song] }), 'discovery/simiArtist': ok({ artists: [{ id: 6, name: '人' }] }), 'discovery/simiPlaylist': ok({ playlists: [list] }),
+  'song/play/about/block/page': ok({ data: { blocks: [{ code: 'SONG_PLAY_ABOUT_SONG_BASIC', creatives: [{ uiElement: { mainTitle: { title: '曲风' }, textLinks: [{ text: '流行' }] } }] }] } }),
+  'v2/resource/comments': ok({ data: { comments: [cmt], totalCount: 3 } }), 'resource/comment/floor/get': ok({ data: { comments: [cmt], hasMore: false } }),
+  'v1/comment/like': ok(), 'resource/comments/add': ok(), 'resource/comments/reply': ok(), 'w/nuser/account/get': ok({ profile: user, account: { vipType: 11 } }), 'user/profile/update': ok(), 'user/avatar/upload/v1': ok(),
+  'nos/token/alloc': ok({ result: { objectKey: 'k', token: 't', docId: 'd1', resourceId: 'r1' } }), 'nosup-hz1.127.net/yyimgs/k': ok(), 'music-vip-membership/client/vip/info': ok({ data: { redVipLevel: 7, associator: { expireTime: 4e12 } } }),
+  'radio/like': ok(), 'radio/trash/add': ok(), 'playlist/create': ok({ id: 9 }), 'playlist/remove': ok(), 'playlist/manipulate/tracks': ok(), 'playlist/update/name': ok(), 'playlist/desc/update': ok(), 'playlist/cover/update': ok(),
+  'playlist/subscribe': ok(), 'artist/sub': ok(), 'user/follow/1001': ok(), 'album/sub': ok(), 'album/sublist': ok({ data: [{ id: 7, name: '专' }] }), 'artist/sublist': ok({ data: [{ id: 6, name: '人' }] }),
+  'v1/play/record': ok({ weekData: [{ song, playCount: 3 }], allData: [{ song, playCount: 9 }] }), 'point/dailyTask': ok({ point: 3 }), 'feedback/weblog': ok(), 'v1/cloud/get': ok({ data: [{ simpleSong: song }], hasMore: false }), 'play-record/song/list': ok({ data: { list: [{ data: song, playTime: 1 }] } }),
+  'artist/mvs': ok({ mvs: [{ id: 8, name: 'MV' }] }), 'personalized/mv': ok({ result: [{ id: 8, name: 'MV' }] }), 'mv/toplist': ok({ data: [{ id: 8, name: 'MV' }] }), 'song/enhance/play/mv/url': ok({ data: { url: 'http://v/x.mp4' } }),
+  'djradio/hot/v1': ok({ djRadios: [{ id: 3, name: '台' }] }), 'dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'msg/private/users': ok({ msgs: [] }), 'msg/private/history': ok({ msgs: [] }), 'msg/recentcontact/get': ok({ data: { follow: [] } }),
+  'cloudvideo/playurl': ok({ urls: [{ url: 'http://v.126.net/x.mp4' }] }),
+};
+/** 读数据的功能，自动时都先走客户端接口 */
+const READS = {
+  search: ['歌', 'track', 1], suggest: ['歌'], hotSearch: [], details: [['5']], track: ['5'], stream: ['5', 3], lyric: ['5'], playlist: ['9'], playlistSubscribed: ['9'], album: ['7'], artist: ['6'], artistAlbums: ['6', 0, 30], user: ['1001'],
+  userFollows: ['1001', 0, 30], userFans: ['1001', 0, 30], userPlaylists: ['1001'], daily: [], fm: ['FAMILIAR'], toplists: [], recPlaylists: [], categories: [], square: ['全部', 0], newAlbums: ['ZH', 0], newSongs: [7], historyDates: [], dailyStyles: [], dailyStyleSongs: [],
+  heartbeat: ['5', '9'], historySongs: ['2026-12-26'], simiSongs: ['5'], simiArtists: ['6'], songWiki: ['5'], simiPlaylists: ['5'], comments: ['5', true, 0, 0], commentFloor: ['5', 1, -1], account: [], profileInfo: [], vipInfo: [], myPlaylists: [], playlistInfo: ['9'],
+  subAlbums: [], subArtists: [], playRecord: ['1001', true], cloud: [], recentPlays: [100], messageThreads: [0, 30], messages: ['2002', 0, 30], messageContacts: [], messageVideo: ['video:ABC'], artistMvs: ['6'], recMvs: [], topMvs: [], mvUrl: ['8'], hotRadios: [0], radioPrograms: ['3'],
+};
+/** 改数据的功能：[参数, 自动时第一次走哪条] */
+const WRITES = {
+  updateProfile: [[{ name: '乙' }], 'eapi', 'user/profile/update'], avatarUpload: [['AAAA'], 'eapi', 'user/avatar/upload/v1'], editPlaylist: [['9', 'add', ['5']], 'eapi', 'playlist/manipulate/tracks'], reorderPlaylist: [['9', ['5']], 'eapi', 'playlist/manipulate/tracks'],
+  updatePlaylist: [['9', { name: '新' }], 'eapi', 'playlist/update/name'], signin: [[], 'eapi', 'point/dailyTask'],
+  like: [['5', true], 'weapi', 'radio/like'], createPlaylist: [['新', false], 'weapi', 'playlist/create'], deletePlaylist: [['9'], 'weapi', 'playlist/remove'], playlistCover: [['9', 'AAAA'], 'weapi', 'playlist/cover/update'], subscribePlaylist: [['9', true], 'weapi', 'playlist/subscribe'],
+  followArtist: [['6', true], 'weapi', 'artist/sub'], followUser: [['1001', true], 'weapi', 'user/follow/1001'], subAlbum: [['7', true], 'weapi', 'album/sub'], commentLike: [['5', 1, true], 'weapi', 'v1/comment/like'], commentPost: [['5', '好'], 'weapi', 'resource/comments/add'],
+  setDailyStyle: [['1', ['2']], 'weapi', 'homepage/daily/song/tag/save'], fmTrash: [['5'], 'weapi', 'radio/trash/add'], scrobble: [['5', 60], 'weapi', 'feedback/weblog'], scrobbleStart: [['5'], 'weapi', 'feedback/weblog'],
+};
+
+const tests = {
+  async '每个读数据的功能：自动时只走客户端接口，指定网页接口时只走网页，两边结果一样'() {
+    for (const [fn, args] of Object.entries(READS)) {
+      const a = load(SERVER), b = load(SERVER, { store: { transport: 'weapi' } }), c = load(SERVER);
+      c.down.add('eapi');
+      const ra = plain(await a.s[fn](...args)), rb = plain(await b.s[fn](...args)), rc = plain(await c.s[fn](...args));
+      assert.deepEqual([...new Set(a.log.map((l) => l.ch))], ['eapi'], fn + ' 自动时');
+      assert.deepEqual([...new Set(b.log.map((l) => l.ch))], ['weapi'], fn + ' 指定网页时');
+      assert.ok(!(ra && ra.error), fn + ' ' + JSON.stringify(ra)); assert.deepEqual(ra, rb, fn); assert.deepEqual(ra, rc, fn + ' 客户端断了悄悄换');
+    }
+    const missing = Object.keys(load().s).filter((k) => typeof load().s[k] === 'function' && !(k in READS) && !(k in WRITES));
+    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendMessage', 'setCookie', 'shareMessage', 'songChorus', 'verifyCredentials'], '新加的功能要放进上面两张表里');
+  },
+  async '每个改数据的功能：只发一次，没成也不换接口重发，下一次点才走另一条'() {
+    for (const [fn, [args, first, path]] of Object.entries(WRITES)) {
+      const t = load(SERVER); await t.s[fn](...args);
+      const hits = () => t.log.filter((l) => l.path === path).map((l) => l.ch);
+      assert.deepEqual(hits(), [first], fn);
+      for (const bad of [NET, { __status: 502 }, { __text: '<html>' }, risk, { code: 400, message: '参数错误' }]) {
+        const w = load({ ...SERVER, [path]: bad }), n = () => w.log.filter((l) => l.path === path).map((l) => l.ch);
+        if (fn === 'signin' && bad.code === 400) await w.s[fn](...args); else await assert.rejects(w.s[fn](...args), fn);
+        assert.deepEqual(n(), [first], fn + ' 出错也只发一次');
+        await w.s[fn](...args).catch(() => {});
+        assert.deepEqual(n(), [first, first === 'eapi' ? 'weapi' : 'eapi'], fn + ' 再点一次走另一条');
+      }
+    }
+  },
+  async '改数据时正常的拒绝不算接口坏了'() {
+    const t = load({ ...SERVER, 'playlist/manipulate/tracks': { code: 502 }, 'user/profile/update': { code: 505 } });
+    await assert.rejects(t.s.editPlaylist('9', 'add', ['5']), /已经在歌单里/); await assert.rejects(t.s.updateProfile({ name: 'x' }), /已经有人用/);
+    assert.equal(Object.keys(t.kv.route || {}).length, 0);
+  },
+  async '只有客户端才有的功能：指定网页接口时照样走客户端，不换'() {
+    const only = { 'song/chorus': ok({ chorus: [] }), 'songplay/dynamic-cover': ok({ data: {} }), 'msg/private/send': ok() };
+    const t = load({ ...SERVER, ...only }, { store: { transport: 'weapi' } });
+    await t.s.songChorus('5'); await t.s.dynamicCover('5'); await t.s.sendMessage('2002', '在吗');
+    assert.deepEqual(t.log.filter((l) => l.path in only).map((l) => l.ch), ['eapi', 'eapi', 'eapi']);
+    for (const bad of [NET, { __status: 502 }, risk]) { const w = load({ ...SERVER, 'msg/private/send': bad }); await assert.rejects(w.s.sendMessage('2002', 'x')); assert.equal(w.log.filter((l) => l.path === 'msg/private/send').length, 1); }
+  },
+  async '客户端断了：第一次两条各发一次，歇着的时候直接走网页，到点再回去'() {
+    const t = load(SERVER); t.down.add('eapi');
+    await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
+    await t.s.album('7'); await t.s.toplists(); assert.deepEqual(t.chs(), ['weapi', 'weapi'], '别的功能也不再去碰断了的');
+    assert.equal(t.kv.routeNow, 'weapi'); assert.match((await t.s.onAction('showLane')).toast, /网页接口.*客户端接口刚才没连上/);
+    t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
+    t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi'], '第二次歇得更久');
+    t.wait(2.1); t.down.clear(); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '好了就回到客户端');
+    assert.equal(t.kv.routeNow, 'eapi'); assert.equal(Object.keys(t.kv.route).length, 0);
+  },
+  async '一起发的请求一起失败，只算一次'() {
+    const t = load(SERVER); t.down.add('eapi');
+    await Promise.all(['album', 'toplists', 'recMvs', 'hotSearch'].map((f) => t.s[f](...READS[f])));
+    assert.equal(t.kv.route.eapi.n, 1);
+  },
+  async '两条都没连上（比如没网）：报看得懂的错，不记谁坏了，网好了照旧先走客户端'() {
+    const t = load(SERVER); t.down.add('eapi'); t.down.add('weapi');
+    await assert.rejects(t.s.album('7'), /^Error: 网络错误：客户端接口和网页接口都没连上/);
+    const st = await t.s.stream('5', 4); assert.match(st.error, /都没连上/); assert.equal(t.log.length, 4, '取流不会每档音质都试一遍');
+    assert.equal(Object.keys(t.kv.route || {}).length, 0); t.down.clear(); t.chs();
+    await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi']);
+    await assert.rejects(load({ 'w/nuser/account/get': NET }).s.account(), /网络错误/, '断网不能当成没登录');
+  },
+  async '风控：换另一条，只有这个路径歇着；三个路径都被拦才整条歇；两条都拦就先不发'() {
+    const only = (ch, good) => (r) => (r.ch === ch ? risk : good);
+    const t = load({ ...SERVER, 'v1/album/7': only('eapi', SERVER['v1/album/7']), toplist: only('eapi', SERVER.toplist), 'personalized/mv': only('eapi', SERVER['personalized/mv']) });
+    await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi']);
+    await t.s.artist('6'); assert.deepEqual(t.chs(), ['eapi'], '别的功能照走客户端');
+    await t.s.toplists(); await t.s.recMvs(); t.chs(); await t.s.artist('6'); assert.deepEqual(t.chs(), ['weapi']);
+    const b = load({ ...SERVER, 'v1/album/7': risk });
+    await assert.rejects(b.s.album('7'), /风控/); assert.equal(b.chs().length, 2);
+    for (let i = 0; i < 5; i++) await assert.rejects(b.s.album('7'), /2 分钟后再试/); assert.equal(b.chs().length, 0, '歇着的时候一次都不发');
+    b.wait(2.1); await assert.rejects(b.s.album('7'), /风控/); assert.equal(b.chs().length, 2);
+    b.wait(2.1); await assert.rejects(b.s.album('7'), /分钟后再试/); assert.equal(b.chs().length, 0, '第二次歇得更久');
+    const m = load({ ...SERVER, 'v1/album/7': risk }, { store: { transport: 'eapi' } });
+    await assert.rejects(m.s.album('7'), /风控/); await assert.rejects(m.s.album('7'), /分钟后再试/); assert.deepEqual(m.chs(), ['eapi'], '指定一条时不会偷偷走另一条');
+  },
+  async '客户端答得不对（缺字段、返回码不对、不是数据）：这次换网页，这个路径先不走客户端'() {
+    for (const bad of [ok({}), { code: 404 }, { code: 301 }, { __text: '<html>' }, { __status: 404 }]) {
+      const t = load({ ...SERVER, 'v1/album/7': (r) => (r.ch === 'eapi' ? bad : SERVER['v1/album/7']) });
+      assert.equal((await t.s.album('7')).album.name, '专'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
+      await t.s.album('7'); await t.s.toplists(); assert.deepEqual(t.chs(), ['weapi', 'eapi']);
+    }
+    const none = load({ ...SERVER, 'v1/artist/8': { code: 404 } });
+    assert.equal(await none.s.artist('8'), null); assert.equal(Object.keys(none.kv.route || {}).length, 0, '两条都说没有，就是没有');
+  },
+  async '登录状态：两条都说没登录才算'() {
+    const web = (r) => (r.ch === 'eapi' ? ok({ profile: null }) : SERVER['w/nuser/account/get']);
+    const t = load({ ...SERVER, 'w/nuser/account/get': web }); assert.equal((await t.s.account()).name, '甲');
+    assert.equal(await load({ 'w/nuser/account/get': ok({ profile: null }) }).s.account(), null); assert.equal(await load({ 'w/nuser/account/get': { code: 301 } }).s.account(), null);
+    await assert.rejects(load({ 'w/nuser/account/get': (r) => (r.ch === 'eapi' ? { code: 301 } : NET) }).s.account(), /网络错误/);
+    await assert.rejects(load({ 'w/nuser/account/get': risk }).s.account(), /风控/);
+  },
+  async '手机客户端的写法：设备信息、登录、签到和二维码的参数'() {
+    const t = load(SERVER); await t.s.signin(); await t.s.userFans('1001', 0, 30); await t.s.album('7');
+    const [a, fans, b] = t.log; assert.deepEqual([a.data.type, a.data.header.os, a.data.header.MUSIC_U, a.data.header.__csrf], [0, 'android', 'u1', 'c1']);
+    assert.match(a.req.headers['User-Agent'], /^NeteaseMusic/); assert.equal(a.data.header.deviceId, b.data.header.deviceId); assert.equal(fans.path, 'user/getfolloweds/1001');
+    const w = load(SERVER, { store: { transport: 'weapi' } }); await w.s.signin(); await w.s.userFans('1001', 0, 30); assert.deepEqual([w.log[0].data.type, w.log[1].path], [1, 'user/getfolloweds']);
+    assert.notEqual(load(SERVER).s && a.data.header.deviceId, (await (async () => { const x = load(SERVER); await x.s.album('7'); return x.log[0].data.header.deviceId; })()), '每台机器自己的设备号');
+  },
+  async '扫码：在哪条拿的码就在哪条查；要额外验证时，刷新出来的码走另一条'() {
+    const done = { code: 803, __cookie: ['MUSIC_U=new; Path=/', '__csrf=c2; Path=/', 'other=1'] };
+    for (const ch of ['eapi', 'weapi']) {
+      const t = load({ 'login/qrcode/unikey': ok({ unikey: 'k1' }), 'login/qrcode/client/login': done }, { store: { cookie: null, transport: ch } });
+      const q = await t.s.loginQr('qr'); assert.equal(q.text, 'https://music.163.com/login?codekey=k1');
+      assert.equal((await t.s.loginCheck(q.key)).state, 'done'); assert.deepEqual(t.log.map((l) => [l.ch, l.data.type]), [[ch, ch === 'eapi' ? 3 : 1], [ch, ch === 'eapi' ? 3 : 1]]); assert.equal(t.log[1].data.key, 'k1');
+      assert.equal(t.kv.cookie, 'MUSIC_U=new; __csrf=c2');
+    }
+    const t = load({ 'login/qrcode/unikey': ok({ unikey: 'k1' }), 'login/qrcode/client/login': (r) => (r.ch === 'eapi' ? { code: 8821, message: '需要行为验证码验证' } : done) }, { store: { cookie: null } });
+    await assert.rejects(t.s.loginCheck((await t.s.loginQr()).key), /验证码/); const q = await t.s.loginQr(); assert.match(q.key, /^weapi/); assert.equal((await t.s.loginCheck(q.key)).state, 'done');
+    for (const [code, state] of [[800, 'expired'], [801, 'wait'], [802, 'scanned']]) assert.equal((await load({ 'login/qrcode/client/login': { code } }).s.loginCheck('eapi|k')).state, state);
+  },
+  async '取流：客户端给不出完整的，再问一次网页；会员限制要说清楚'() {
+    const path = 'song/enhance/player/url/v1', trial = ({ data }) => ok({ data: [{ url: 'http://m/t.mp3', type: 'mp3', level: data.level, fee: 1, freeTrialInfo: { start: 0 } }] });
+    const t = load({ ...SERVER, [path]: (r) => (r.ch === 'eapi' ? ok({ data: [{ url: null, fee: 0 }] }) : SERVER[path](r)) });
+    assert.equal((await t.s.stream('5', 1)).level, 'higher'); assert.deepEqual(t.chs(), ['eapi', 'eapi', 'weapi']); await t.s.stream('5', 1); assert.deepEqual(t.chs(), ['weapi']);
+    const v = load({ [path]: trial }); let r = plain(await v.s.stream('5', 2));
+    assert.deepEqual([r.restriction, r.url], ['vip', undefined]); assert.match(r.error, /VIP/);
+    v.kv.allowTrial = true; r = plain(await v.s.stream('5', 2)); assert.deepEqual([r.trial, r.restriction, r.url], [true, 'vip', 'https://m/t.mp3']);
+    r = plain(await load({ [path]: ok({ data: [{ url: null, fee: 0 }] }) }).s.stream('5', 0)); assert.equal(r.restriction, undefined, '没版权不算会员限制');
+  },
+  async '会员播放账号：只用它自己的凭证，不碰主账号'() {
+    const path = 'song/enhance/player/url/v1', vip = { credential: { cookie: 'MUSIC_U=vip9; __csrf=v' }, slot: 'vip' };
+    const t = load(SERVER), before = plain(t.kv); const r = plain(await t.s.resolvePlayback('5', 3, null, vip));
+    assert.deepEqual([r.status, r.badge], ['ok', '会员播放账号']); assert.equal(t.log[0].data.header.MUSIC_U, 'vip9'); assert.ok(!JSON.stringify(t.log.map((l) => [l.data, l.req.headers])).includes('u1'), '主账号的登录不能混进去'); assert.deepEqual(plain(t.kv), before);
+    assert.equal((await t.s.resolvePlayback('5', 3, null, { credential: {} })).status, 'relogin');
+    const empty = { [path]: ok({ data: [{ url: null, fee: 1 }] }) };
+    assert.equal((await load({ ...empty, 'w/nuser/account/get': { code: 301 } }).s.resolvePlayback('5', 0, null, vip)).status, 'relogin');
+    assert.equal(await load({ ...empty, 'w/nuser/account/get': ok({ profile: user }) }).s.resolvePlayback('5', 0, null, vip), null);
+    assert.equal((await load({ ...empty, 'w/nuser/account/get': NET }).s.resolvePlayback('5', 0, null, vip)).status, 'temporaryError');
+    const q = load({ 'login/qrcode/unikey': ok({ unikey: 'k1' }), 'login/qrcode/client/login': { code: 803, __cookie: ['MUSIC_U=vip9; Path=/'] } });
+    const d = plain(await q.s.loginCheck((await q.s.loginQr('qr', { slot: 'vip' })).key, { slot: 'vip' }));
+    assert.deepEqual(d, { state: 'done', credential: { cookie: 'MUSIC_U=vip9' } }); assert.equal(q.kv.cookie, 'MUSIC_U=u1; __csrf=c1'); assert.ok(!JSON.stringify(q.log).includes('u1'));
+  },
+  async '设置：选项、正在用哪条、会员播放账号，老本体上能退回'() {
+    const t = load(SERVER), by = Object.fromEntries(t.s.settings.map((x) => [x.key, x]));
+    assert.deepEqual(plain(by.transport.options.map((o) => o.label)), ['自动', '客户端接口', '网页接口']); assert.equal(by.transport.default, 'auto'); assert.equal(t.kv.routeNow, 'eapi'); assert.ok(t.s.settings.every((x) => !x.desc), '设置项只放标题');
+    await t.s.onAction('setTransport', { value: 'weapi' }); assert.equal(t.kv.transport, 'weapi'); assert.match((await t.s.onAction('showLane')).toast, /现在走网页接口/);
+    await t.s.onAction('setTransport', { value: '乱写' }); assert.equal(t.kv.transport, 'auto');
+    assert.deepEqual(plain(await t.s.onAction('vipSignIn')), { auth: { op: 'open', slot: 'vip', mode: 'qr' } }); assert.match(JSON.stringify(await t.s.render()), /扫码登录/);
+    const old = load(SERVER, { slot: false }); assert.ok(!old.s.settings.some((x) => x.key === 'vipSession')); assert.ok(!JSON.stringify(await old.s.render()).includes('会员播放账号'));
+    const ecb = load(SERVER, { ecb: false }); assert.equal((await ecb.s.album('7')).album.name, '专'); assert.deepEqual(ecb.chs(), ['weapi'], '本体加不了客户端接口的密，就走网页');
+  },
+  async '排查信息和日志里没有登录信息和编号'() {
+    const t = load({ ...SERVER, 'v1/album/347230': (r) => (r.ch === 'eapi' ? risk : SERVER['v1/album/7']) }); await t.s.album('347230'); await t.s.onAction('copyInfo');
+    assert.match(t.nk.copied, /v1\/album\/\* 客户端接口 → 网页接口 被风控拦截/); for (const x of [t.nk.copied, ...t.sent, JSON.stringify(t.kv.route), JSON.stringify(t.kv.routeLog)]) assert.ok(!/347230|u1|MUSIC_U/.test(x), x);
+    assert.equal(t.sent.length, 1);
+  },
+  async '从 Beta 搬过来：这边没登录才接，已经登录、选过的设置不动，别的插件搬不进来'() {
+    const msg = (t, from, data) => t.s.onPluginMessage({ from, topic: 'beta.move', data });
+    const t = load(SERVER, { store: { cookie: null } }); assert.deepEqual(plain(await msg(t, 'netease_beta', { cookie: 'MUSIC_U=b1; __csrf=b', transport: 'weapi', allowTrial: true })), { ok: true, login: 'moved', name: '甲' });
+    assert.deepEqual([t.kv.cookie, t.kv.transport, t.kv.allowTrial], ['MUSIC_U=b1; __csrf=b', 'weapi', true]);
+    const k = load(SERVER, { store: { transport: 'eapi' } }); assert.equal((await msg(k, 'netease_beta', { cookie: 'MUSIC_U=b1', transport: 'weapi' })).login, 'kept'); assert.deepEqual([k.kv.cookie, k.kv.transport], ['MUSIC_U=u1; __csrf=c1', 'eapi']);
+    const e = load(SERVER, { store: { cookie: null } }); for (const from of ['other', 'listen_together']) assert.equal(await msg(e, from, { cookie: 'MUSIC_U=x' }), null); assert.ok(!e.kv.cookie);
+    assert.equal((await msg(e, 'netease_beta', {})).login, 'none');
+  },
+  async 'Beta 最后一版：照样能用，提示一次，点「搬过去」交给正式版，改数据不重发'() {
+    const main = load(SERVER, { store: { cookie: null } }), toasts = []; let peers = [];
+    const bus = { peers: () => peers, send: (to, topic, data) => main.s.onPluginMessage({ from: 'netease_beta', topic, data: plain(data) }) };
+    const b = load(SERVER, { src: BETA, extra: { bus, ui: { toast: (x) => toasts.push(x) } } });
+    assert.equal((await b.s.account()).name, '甲'); await b.s.account(); assert.equal(toasts.length, 1); assert.equal((await b.s.search('歌', 'track', 1))[0].title, '歌');
+    assert.match((await b.s.onAction('moveOver')).toast, /先装上/); peers = [{ id: 'netease', version: '1.11.0' }]; assert.match((await b.s.onAction('moveOver')).toast, /更新到 2.0/); assert.ok(!main.kv.cookie);
+    peers[0].version = '2.0.0'; assert.match((await b.s.onAction('moveOver')).toast, /登录已经搬过去（甲）/); assert.equal(main.kv.cookie, 'MUSIC_U=u1; __csrf=c1');
+    assert.match((await b.s.onAction('moveOver')).toast, /已经登录着/); assert.match(JSON.stringify(await b.s.render()), /搬过去/);
+    b.chs(); await b.s.logout(); assert.deepEqual(b.chs(), [], '退出只清本机，不能把正式版一起登出');
+    for (const [fn, [args]] of Object.entries(WRITES)) {
+      const w = load(SERVER, { src: BETA, extra: { bus } }); w.down.add('eapi'); await w.s[fn](...args).catch(() => {});
+      const sent = w.log.filter((l) => !/^(nos|nosup|w\/nuser)/.test(l.path)); assert.equal(sent.length, 1, fn + ' 只发一次：' + sent.map((l) => l.ch + ' ' + l.path));
+    }
+  },
+};
+let bad = 0;
+for (const [name, fn] of Object.entries(tests)) { try { await fn(); console.log('OK  ' + name); } catch (e) { bad++; console.log('BAD ' + name + '\n' + (e.stack || e)); } }
+if (bad) { console.log(bad + ' 个没过'); process.exit(1); }
+console.log(`NETEASE ROUTES: ${Object.keys(tests).length} TESTS PASSED`);

@@ -3,9 +3,11 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.11.0
+// @version 2.1.0
 // @minHost 0.7.1
 // @permissions network, storage
+// @playbackSession vip
+// @replaces netease_beta
 // @author NEKOPLAY
 // @desc 网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式
 // @desc:en NetEase source: search, word-by-word lyrics, daily picks (with style picks), personal FM (with radio modes) and heartbeat mode
@@ -13,6 +15,8 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
+// @details 两条接口：默认模拟手机客户端，连不上或被拦时自动换网页接口；在 设置 → 播放 里能指定只走哪条
+// @details 会员播放账号：主账号放不了的会员歌，可以另外扫码登录一个会员号来在线播放，凭证存在系统密钥库
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
@@ -20,81 +24,214 @@
 // @api 4
 // @search track,album,artist,playlist,user,lyric
 //
-// 用网页端加密接口（weapi）。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
+// 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
+// 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
+const VERSION = '2.1.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
 const ENC_SEC_KEY = '1b217eb9ffc597dcfbaae9a3c0fd2d56f1fa7fdd06f386c789714b426cd102041d4c883ea4ea82439e1aa9d453326b835904a61fbfab07b1266ec5dbda413220e8fe269c0035d839f02187d83dd4803437bf0af13ead1eba669df755a143fbfdd1cb9c1ba709885fd4d388ae586dac2108c6cbeae6b25098afaa44cd6e82eed2';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const EAPI_KEY = 'e82ckenh8dichen8', EAPI_SEP = '-36cd479b6b5-';
+// 模拟的手机客户端：这几项要互相对得上
+const APP = { os: 'android', appver: '9.0.50', versioncode: '9000050', osver: '14', mobilename: 'Pixel 8', channel: 'official' };
+const APP_UA = 'NeteaseMusic/9.0.50.240328181205(9000050);Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
 const LEVELS = ['standard', 'higher', 'exhigh', 'lossless', 'hires'];
+const AUTH_KEYS = ['MUSIC_U', '__csrf', 'MUSIC_A_T', 'MUSIC_R_T', 'NMTID'];
 
-// ---------- 请求 ----------
+// ---------- 发请求 ----------
 const cookie = () => nk.store.get('cookie') || '';
 const loggedIn = () => cookie().includes('MUSIC_U');
-const csrf = () => (/__csrf=([^;\s]+)/.exec(cookie()) || [])[1] || '';
-
-async function raw(path, data) {
-  data = Object.assign({}, data || {}, { csrf_token: csrf() });
-  const params = nk.aes({ data: nk.aes({ data: JSON.stringify(data), key: NONCE, iv: IV }), key: SEC_KEY, iv: IV });
-  const r = await nk.http({
-    url: `https://music.163.com${path}?csrf_token=${csrf()}`, form: { params, encSecKey: ENC_SEC_KEY },
-    headers: { Referer: 'https://music.163.com/', Origin: 'https://music.163.com', 'User-Agent': UA, Cookie: 'os=pc; appver=2.7.1.198277; ' + cookie() },
-  });
-  if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
-  let j; try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
-  return { j, setCookie: r.headers['set-cookie'] || [] };
+const cookieOf = (ck, k) => (new RegExp('(?:^|;\\s*)' + k + '=([^;\\s]+)').exec(ck) || [])[1] || '';
+/** 从一段 Cookie / Set-Cookie 文本里只留登录要用的几项；没有 MUSIC_U 返回空串 */
+function authCookie(text) {
+  const m = {}; let x; const re = /(MUSIC_U|__csrf|MUSIC_A_T|MUSIC_R_T|NMTID)=([^;,\s]+)/g;
+  while ((x = re.exec(String(text || '')))) m[x[1]] = x[2];
+  return m.MUSIC_U ? AUTH_KEYS.filter((k) => m[k]).map((k) => k + '=' + m[k]).join('; ') : '';
 }
-async function api(path, data) {
-  const { j } = await raw(path, data);
-  const c = j.code === undefined ? 200 : j.code;
-  if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
-  if (c !== 200) throw new Error((j.message || j.msg || '接口错误') + '（' + c + '）');
-  return j;
-}
-// 客户端加密接口（eapi）：副歌、动态封面、云盘上传这几个只在客户端上有。登录信息放在请求数据的 header 里
-const EAPI_KEY = 'e82ckenh8dichen8', EAPI_SEP = '-36cd479b6b5-';
 const b64hex = (s) => {
   const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   let out = '', n = 0, bits = 0;
   for (const ch of s) { const v = T.indexOf(ch); if (v < 0) break; n = (n << 6) | v; bits += 6; if (bits >= 8) { bits -= 8; out += ((n >> bits) & 255).toString(16).padStart(2, '0'); n &= (1 << bits) - 1; } }
   return out.toUpperCase();
 };
-/** 发一个 eapi 请求，返回码不在这里判断：{ j, now }，now 是响应头里的服务器时间（毫秒，拿不到是 0） */
-async function eapiRaw(path, data) {
-  const pick = (k) => (new RegExp('(?:^|;\\s*)' + k + '=([^;\\s]+)').exec(cookie()) || [])[1];
-  const header = {
-    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: nk.md5(cookie() || 'nekoplay').toUpperCase(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
-    buildver: String(Date.now()).slice(0, 10), resolution: '1920x1080', __csrf: csrf(), channel: 'netease', requestId: Date.now() + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
-  };
-  for (const k of ['MUSIC_U', 'NMTID']) { const v = pick(k); if (v) header[k] = v; }
-  const text = JSON.stringify(Object.assign({}, data || {}, { header, e_r: false }));
-  const plain = [path, text, nk.md5('nobody' + path + 'use' + text + 'md5forencrypt')].join(EAPI_SEP);
-  const r = await nk.http({
-    url: 'https://interface.music.163.com' + path.replace(/^\/api\//, '/eapi/'), form: { params: b64hex(nk.aes({ data: plain, key: EAPI_KEY, mode: 'ecb' })) },
-    headers: { 'User-Agent': UA, Cookie: Object.keys(header).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(header[k])).join('; ') },
-  });
-  if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
-  let j; try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
-  const t = Date.parse((r.headers.date || [])[0] || '');
-  return { j, now: t > 0 ? t : 0 };
+/** 设备号：平时用本机存的随机数；独立播放会话读不到本机存储，按它的凭证算，免得每放一首歌都像换了一台手机 */
+function deviceId(ck, own) {
+  if (own) return nk.md5('nekoplay' + (ck || Math.random()));
+  let d = nk.store.get('deviceId');
+  if (!d) { d = nk.md5('nekoplay' + Date.now() + Math.random()); nk.store.set('deviceId', d); }
+  return d;
 }
-async function eapi(path, data) {
-  const { j } = await eapiRaw(path, data);
-  const c = j.code === undefined ? 200 : j.code;
-  if (c === -460 || c === -462) throw new Error('被网易云风控拦截（' + c + '），稍后再试');
+/** 客户端接口（eapi）：手机 App 用的那一套，登录信息放在请求数据的 header 里 */
+function eapiReq(rel, data, ck, own, host) {
+  const path = '/api/' + rel, now = Date.now();
+  const header = Object.assign({}, APP, {
+    deviceId: deviceId(ck, own), buildver: String(now).slice(0, 10), resolution: '1920x1080', __csrf: cookieOf(ck, '__csrf'),
+    requestId: now + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
+  });
+  for (const k of ['MUSIC_U', 'NMTID']) { const v = cookieOf(ck, k); if (v) header[k] = v; }
+  const text = JSON.stringify(Object.assign({}, data, { header: JSON.stringify(header), e_r: false }));
+  const plain = [path, text, nk.md5('nobody' + path + 'use' + text + 'md5forencrypt')].join(EAPI_SEP);
+  return {
+    url: (host ? 'https://' + host : 'https://interface.music.163.com') + '/eapi/' + rel, form: { params: b64hex(nk.aes({ data: plain, key: EAPI_KEY, mode: 'ecb' })) },
+    headers: { 'User-Agent': APP_UA, Cookie: Object.keys(header).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(header[k])).join('; ') },
+  };
+}
+/** 网页接口（weapi）：music.163.com 网页用的那一套 */
+function weapiReq(rel, data, ck) {
+  const csrf = cookieOf(ck, '__csrf'), text = JSON.stringify(Object.assign({}, data, { csrf_token: csrf }));
+  return {
+    url: `https://music.163.com/weapi/${rel}?csrf_token=${csrf}`, form: { params: nk.aes({ data: nk.aes({ data: text, key: NONCE, iv: IV }), key: SEC_KEY, iv: IV }), encSecKey: ENC_SEC_KEY },
+    headers: { Referer: 'https://music.163.com/', Origin: 'https://music.163.com', 'User-Agent': UA, Cookie: 'os=pc; appver=2.7.1.198277; ' + ck },
+  };
+}
+/**
+ * 走指定的一条发一次，不判断返回码：{ j, setCookie, now, ch }，now 是响应头里的服务器时间（毫秒，拿不到是 0）。
+ * o.cookie：独立播放会话自己的 Cookie；o.app = { rel, data, host }：客户端接口上写法不一样的地方
+ */
+async function send(ch, rel, data, o) {
+  o = o || {};
+  const own = o.cookie !== undefined, ck = own ? o.cookie : cookie(), app = o.app || {};
+  const req = ch === 'eapi' ? eapiReq(app.rel || rel, Object.assign({}, data, app.data), ck, own, app.host) : weapiReq(rel, data || {}, ck);
+  if (o.timeout) req.timeout = o.timeout;
+  const r = await nk.http(req);
+  const fail = (why, msg) => Object.assign(new Error(msg), { why });
+  if (r.status !== 200) throw fail(r.status >= 500 ? 'net' : 'page', '网易云服务返回 ' + r.status);
+  let j; try { j = r.json(); } catch (e) { j = null; }
+  if (!j || typeof j !== 'object') throw fail('page', '网易云返回的不是 JSON（可能被风控）');
+  const h = r.headers || {}, t = Date.parse((h.date || [])[0] || '');
+  return { j, setCookie: h['set-cookie'] || [], now: t > 0 ? t : 0, ch };
+}
+
+// ---------- 走哪条接口 ----------
+// 自动：先走客户端接口，不行悄悄换到网页接口。两条后面是同一批数据，路径和参数一样，不一样的写在各处的 app 里。
+//   读数据：没连上、返回的不是数据、被风控、返回码不对、少了要用的字段，都换另一条再试一次。
+//   改数据（write）：只发一次。换一条重发可能做两遍，所以这次报错，记下来，下次点的时候走另一条。
+// 换过之后要歇一阵再回去试，越试不通歇得越久；被风控拦下的，歇够之前不再发。
+const NAMES = { eapi: '客户端接口', weapi: '网页接口' };
+const WHY = { net: '没连上', page: '返回的不是数据', risk: '被风控拦截', reply: '返回不对' };
+/** 歇多久（分钟）：第一次、最多 */
+const REST = { net: [2, 30], page: [2, 30], risk: [2, 30], reply: [60, 1440] };
+const transport = () => { const m = nk.store.get('transport'); return m === 'eapi' || m === 'weapi' ? m : 'auto'; };
+const codeOf = (j) => Number(j.code === undefined ? 200 : j.code);
+const isRisk = (c) => c === -460 || c === -462;
+const riskError = (c) => Object.assign(new Error('被网易云风控拦截' + (c ? '（' + c + '）' : '') + '，稍后再试'), { why: 'risk' });
+/** 路径里的编号换成 *，歇着的记录和排查信息里都不留具体是哪首歌、哪个人 */
+const pathKey = (rel) => rel.replace(/(^|[/_])\d{2,}(?=\/|$)/g, '$1*');
+/** 歇着的：{ 'eapi': 整条, 'eapi 路径': 只这个路径 } → { until, n, why } */
+let rest = null, keep = true;
+function resting(id) {
+  if (!rest) rest = nk.store.get('route') || {};
+  const x = rest[id]; return x && x.until > Date.now() ? x : null;
+}
+function saveRest() {
+  const ids = Object.keys(rest).sort((a, b) => rest[b].until - rest[a].until);
+  for (const id of ids) if (ids.indexOf(id) >= 60 || rest[id].until < Date.now() - 864e5) delete rest[id];
+  if (keep) nk.store.set('route', rest);
+}
+function takeRest(id, why) {
+  if (resting(id)) return;   // 几个请求一起失败只算一次
+  const old = rest[id], n = old && old.why === why ? Math.min(old.n + 1, 12) : 1, [first, max] = REST[why];
+  rest[id] = { until: Date.now() + Math.min(first * 2 ** (n - 1), max) * 60000, n, why };
+  saveRest();
+}
+function worked(ch, key) {
+  let hit = false;
+  for (const id of [ch, ch + ' ' + key]) if (!resting(id) && rest[id]) { delete rest[id]; hit = true; }
+  if (hit) saveRest();
+}
+/** 自动时现在主要走哪条（设置里显示） */
+const mainLane = () => (transport() !== 'auto' ? transport() : resting('eapi') ? 'weapi' : 'eapi');
+function noteLane() { if (keep && nk.store.get('routeNow') !== mainLane()) nk.store.set('routeNow', mainLane()); }
+/** 换接口的记录：进本体的调试日志，也留最近 30 条给「复制排查信息」 */
+function noteSwitch(key, from, to, why) {
+  nk.log('接口切换', key, NAMES[from] + ' → ' + NAMES[to], WHY[why]);
+  if (keep) nk.store.set('routeLog', [{ at: Date.now(), key, from, to, why }].concat(nk.store.get('routeLog') || []).slice(0, 30));
+}
+/** 这次能走的，按先后排；整条或这个路径歇着的往后放，这个路径被风控拦过的不走 */
+function lanes(key, o) {
+  const one = o.only || (transport() !== 'auto' ? transport() : '');
+  const all = one ? [one] : o.web ? ['weapi', 'eapi'] : ['eapi', 'weapi'];
+  const cost = (ch) => (one ? 0 : (resting(ch) ? 2 : 0) + (resting(ch + ' ' + key) ? 1 : 0));
+  return all.filter((ch) => { const x = resting(ch + ' ' + key); return !(x && x.why === 'risk'); }).sort((a, b) => cost(a) - cost(b));
+}
+function restFor(ch, key, why) {
+  if (why === 'net') return takeRest(ch, 'net');
+  takeRest(ch + ' ' + key, why);
+  // 好几个路径都被拦，多半是整条被盯上了：先换到另一条
+  if (why !== 'reply' && Object.keys(rest).filter((id) => id.startsWith(ch + ' ') && rest[id].why !== 'reply' && resting(id)).length >= 3) takeRest(ch, why);
+}
+/**
+ * 发一个请求，返回 send 的结果（返回码由调用的地方看）。
+ * o.write 改数据，只发一次；o.web 没有公开的手机端写法，自动时先走网页接口；o.only 只有这一条有；
+ * o.ok(j) 怎样才算拿到了；o.fine 这几个返回码也是正常答复；o.both 要两条都答过才算数
+ */
+async function call(rel, data, o) {
+  o = o || {};
+  if (o.cookie !== undefined) keep = false;
+  const key = pathKey(rel), order = lanes(key, o), auto = !o.only && transport() === 'auto';
+  if (!order.length) {
+    const x = resting((o.only || (auto ? 'weapi' : transport())) + ' ' + key);
+    throw Object.assign(riskError(), { message: '被网易云风控拦截，' + Math.max(1, Math.ceil(((x ? x.until : 0) - Date.now()) / 60000)) + ' 分钟后再试' });
+  }
+  const good = (j) => { const c = codeOf(j); return (c === 200 || (o.fine || []).includes(c)) && (!o.ok || o.ok(j)); };
+  const tries = o.write ? order.slice(0, 1) : order;
+  let first = null;
+  for (let i = 0; i < tries.length; i++) {
+    const ch = tries[i], t = { ch, r: null, e: null, why: '' };
+    try {
+      t.r = await send(ch, rel, data, i + 1 < tries.length ? Object.assign({ timeout: 8 }, o) : o);
+      if (isRisk(codeOf(t.r.j))) { t.why = 'risk'; t.e = riskError(codeOf(t.r.j)); t.r = null; } else if (!good(t.r.j)) t.why = 'reply';
+    } catch (e) { if (e.code === 'permission') throw e; t.e = e; t.why = e.why || 'net'; }
+    if (!t.why) {
+      if (first) { if (first.why !== 'risk') restFor(first.ch, key, first.why); noteSwitch(key, first.ch, ch, first.why); }
+      worked(ch, key); if (auto) noteLane();
+      return t.r;
+    }
+    if (t.why === 'risk') restFor(ch, key, 'risk');
+    if (i + 1 < tries.length) { first = t; continue; }
+    // 到这里是都没成。只发一次的：记下来，下次走另一条；没登录换哪条都一样，不记
+    if (!first) {
+      if (auto && t.why !== 'risk' && !(t.r && codeOf(t.r.j) === 301)) restFor(ch, key, t.why);
+      if (auto) noteLane();
+      if (t.r) return t.r;
+      throw t.e;
+    }
+    // 前一条压根没答、这一条答了，说明是前一条的问题
+    if (t.r && !first.r) { if (first.why !== 'risk') restFor(first.ch, key, first.why); noteSwitch(key, first.ch, ch, first.why); }
+    if (auto) noteLane();
+    if (t.r && !(first.r && codeOf(first.r.j) === 200 && codeOf(t.r.j) !== 200)) return t.r;
+    if (first.r && !o.both) return first.r;
+    if (first.why === 'risk' || t.why === 'risk') throw first.why === 'risk' ? first.e : t.e;
+    throw new Error('网络错误：客户端接口和网页接口都没连上（' + String((t.e || first.e).message || '').replace(/^网络(错误|超时)：/, '') + '）');
+  }
+}
+/** 发请求并检查返回码，不对就抛看得懂的错误。o 写成字符串（'songs'、'data.dailySongs'）表示返回里要有这个字段才算拿到 */
+async function api(rel, data, o) {
+  if (typeof o === 'string') { const path = o.split('.'); o = { ok: (j) => path.reduce((v, k) => (v == null ? v : v[k]), j) != null }; }
+  const { j } = await call(rel, data, o), c = codeOf(j);
   if (c === 301) throw new Error('请先登录网易云');
   if (c !== 200) throw new Error((j.message || j.msg || '接口错误') + '（' + c + '）');
   return j;
 }
+/** 改数据：WRITE 有公开的手机端写法；WRITE_WEB 只找到网页写法，自动时先走网页，免得点一次喜欢因为手机端不认而失败 */
+const WRITE = { write: true }, WRITE_WEB = { write: true, web: true }, APP_ONLY = { only: 'eapi' }, APP_WRITE = { only: 'eapi', write: true };
 async function plainGet(path) {
   const r = await nk.http({ url: 'https://music.163.com' + path, headers: { Referer: 'https://music.163.com/', 'User-Agent': UA } });
   try { return r.json(); } catch (e) { return {}; }
 }
+/** 账号信息；登录失效返回 null。两条都说没登录才算，免得一条不认就把人登出 */
+async function me() {
+  const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true })).j, c = codeOf(j);
+  if (c !== 200 && c !== 301) throw new Error((j.message || j.msg || '获取账号失败') + '（' + c + '）');
+  return c === 200 && j.profile ? j : null;
+}
+async function mustMe() { const j = await me(); if (!j) throw new Error('登录已失效，请重新登录'); return j; }
 
 // 传一张 jpg 到网易云图床（歌单封面、头像都用它）：先要上传凭证，再传图，返回图片 id
 async function nosUpload(jpegBase64, prefix) {
-  const t = (await api('/weapi/nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: prefix + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' })).result || {};
+  const t = (await api('nos/token/alloc', { bucket: 'yyimgs', ext: 'jpg', filename: prefix + Date.now(), local: false, nos_product: 0, return_body: '{"code":200,"size":"$(ObjectSize)"}', type: 'other' }, 'result')).result || {};
   if (!t.objectKey || !t.token) throw new Error('没拿到上传凭证');
   const up = await nk.http({
     url: `https://nosup-hz1.127.net/yyimgs/${t.objectKey}?offset=0&complete=true&version=1.0`, method: 'POST',
@@ -135,12 +272,19 @@ async function details(ids) {
   const by = {}, parts = [];
   for (let i = 0; i < ids.length; i += 200) parts.push(ids.slice(i, i + 200));
   for (let i = 0; i < parts.length; i += 4) {
-    const rs = await Promise.all(parts.slice(i, i + 4).map(part => api('/weapi/v3/song/detail', { c: JSON.stringify(part.map(id => ({ id: Number(id) }))) })));
+    const rs = await Promise.all(parts.slice(i, i + 4).map(part => api('v3/song/detail', { c: JSON.stringify(part.map(id => ({ id: Number(id) }))) }, 'songs')));
     rs.forEach(r => (r.songs || []).forEach(s => { const t = song(s); by[t.id] = t; }));
   }
   return ids.map(id => by[id]).filter(Boolean);
 }
-async function searchRes(q, type, page) { return (await api('/weapi/search/get', { s: q, type, limit: 30, offset: ((page || 1) - 1) * 30 })).result || {}; }
+/** 搜索：先用带封面的 cloudsearch；它答得不对时用老的 search/get（没有封面，下面会补一次详情） */
+async function searchRes(q, type, page) {
+  const d = { s: q, type, limit: 30, offset: ((page || 1) - 1) * 30 };
+  const r = await call('cloudsearch/pc', Object.assign({ total: true }, d), { ok: (j) => !!j.result });
+  if (codeOf(r.j) === 200 && r.j.result) return r.j.result;
+  return (await api('search/get', d, 'result')).result;
+}
+const fullSongs = (list) => { const l = (list || []).map(song); return l.some(t => !t.cover) ? details(l.map(t => t.id)) : l; };
 // 资料里的地区：省、市用 6 位行政区划代码（直辖市第二级是区）；表来自 china-division（MIT）
 const REGION_TABLE = '11北京市:0101东城区,0102西城区,0105朝阳区,0106丰台区,0107石景山区,0108海淀区,0109门头沟区,0111房山区,0112通州区,0113顺义区,0114昌平区,0115大兴区,0116怀柔区,0117平谷区,0118密云区,0119延庆区;12天津市:0101和平区,0102河东区,0103河西区,0104南开区,0105河北区,0106红桥区,0110东丽区,0111西青区,0112津南区,0113北辰区,0114武清区,0115宝坻区,0116滨海新区,0117宁河区,0118静海区,0119蓟州区;13河北省:0100石家庄市,0200唐山市,0300秦皇岛市,0400邯郸市,0500邢台市,0600保定市,0700张家口市,0800承德市,0900沧州市,1000廊坊市,1100衡水市;14山西省:0100太原市,0200大同市,0300阳泉市,0400长治市,0500晋城市,0600朔州市,0700晋中市,0800运城市,0900忻州市,1000临汾市,1100吕梁市;15内蒙古自治区:0100呼和浩特市,0200包头市,0300乌海市,0400赤峰市,0500通辽市,0600鄂尔多斯市,0700呼伦贝尔市,0800巴彦淖尔市,0900乌兰察布市,2200兴安盟,2500锡林郭勒盟,2900阿拉善盟;21辽宁省:0100沈阳市,0200大连市,0300鞍山市,0400抚顺市,0500本溪市,0600丹东市,0700锦州市,0800营口市,0900阜新市,1000辽阳市,1100盘锦市,1200铁岭市,1300朝阳市,1400葫芦岛市;22吉林省:0100长春市,0200吉林市,0300四平市,0400辽源市,0500通化市,0600白山市,0700松原市,0800白城市,2400延边朝鲜族自治州;23黑龙江省:0100哈尔滨市,0200齐齐哈尔市,0300鸡西市,0400鹤岗市,0500双鸭山市,0600大庆市,0700伊春市,0800佳木斯市,0900七台河市,1000牡丹江市,1100黑河市,1200绥化市,2700大兴安岭地区;31上海市:0101黄浦区,0104徐汇区,0105长宁区,0106静安区,0107普陀区,0109虹口区,0110杨浦区,0112闵行区,0113宝山区,0114嘉定区,0115浦东新区,0116金山区,0117松江区,0118青浦区,0120奉贤区,0151崇明区;32江苏省:0100南京市,0200无锡市,0300徐州市,0400常州市,0500苏州市,0600南通市,0700连云港市,0800淮安市,0900盐城市,1000扬州市,1100镇江市,1200泰州市,1300宿迁市;33浙江省:0100杭州市,0200宁波市,0300温州市,0400嘉兴市,0500湖州市,0600绍兴市,0700金华市,0800衢州市,0900舟山市,1000台州市,1100丽水市;34安徽省:0100合肥市,0200芜湖市,0300蚌埠市,0400淮南市,0500马鞍山市,0600淮北市,0700铜陵市,0800安庆市,1000黄山市,1100滁州市,1200阜阳市,1300宿州市,1500六安市,1600亳州市,1700池州市,1800宣城市;35福建省:0100福州市,0200厦门市,0300莆田市,0400三明市,0500泉州市,0600漳州市,0700南平市,0800龙岩市,0900宁德市;36江西省:0100南昌市,0200景德镇市,0300萍乡市,0400九江市,0500新余市,0600鹰潭市,0700赣州市,0800吉安市,0900宜春市,1000抚州市,1100上饶市;37山东省:0100济南市,0200青岛市,0300淄博市,0400枣庄市,0500东营市,0600烟台市,0700潍坊市,0800济宁市,0900泰安市,1000威海市,1100日照市,1300临沂市,1400德州市,1500聊城市,1600滨州市,1700菏泽市;41河南省:0100郑州市,0200开封市,0300洛阳市,0400平顶山市,0500安阳市,0600鹤壁市,0700新乡市,0800焦作市,0900濮阳市,1000许昌市,1100漯河市,1200三门峡市,1300南阳市,1400商丘市,1500信阳市,1600周口市,1700驻马店市,9001济源市;42湖北省:0100武汉市,0200黄石市,0300十堰市,0500宜昌市,0600襄阳市,0700鄂州市,0800荆门市,0900孝感市,1000荆州市,1100黄冈市,1200咸宁市,1300随州市,2800恩施土家族苗族自治州,9004仙桃市,9005潜江市,9006天门市,9021神农架林区;43湖南省:0100长沙市,0200株洲市,0300湘潭市,0400衡阳市,0500邵阳市,0600岳阳市,0700常德市,0800张家界市,0900益阳市,1000郴州市,1100永州市,1200怀化市,1300娄底市,3100湘西土家族苗族自治州;44广东省:0100广州市,0200韶关市,0300深圳市,0400珠海市,0500汕头市,0600佛山市,0700江门市,0800湛江市,0900茂名市,1200肇庆市,1300惠州市,1400梅州市,1500汕尾市,1600河源市,1700阳江市,1800清远市,1900东莞市,2000中山市,5100潮州市,5200揭阳市,5300云浮市;45广西壮族自治区:0100南宁市,0200柳州市,0300桂林市,0400梧州市,0500北海市,0600防城港市,0700钦州市,0800贵港市,0900玉林市,1000百色市,1100贺州市,1200河池市,1300来宾市,1400崇左市;46海南省:0100海口市,0200三亚市,0300三沙市,0400儋州市,9001五指山市,9002琼海市,9005文昌市,9006万宁市,9007东方市,9021定安县,9022屯昌县,9023澄迈县,9024临高县,9025白沙黎族自治县,9026昌江黎族自治县,9027乐东黎族自治县,9028陵水黎族自治县,9029保亭黎族苗族自治县,9030琼中黎族苗族自治县;50重庆市:0101万州区,0102涪陵区,0103渝中区,0104大渡口区,0105江北区,0106沙坪坝区,0107九龙坡区,0108南岸区,0109北碚区,0110綦江区,0111大足区,0112渝北区,0113巴南区,0114黔江区,0115长寿区,0116江津区,0117合川区,0118永川区,0119南川区,0120璧山区,0151铜梁区,0152潼南区,0153荣昌区,0154开州区,0155梁平区,0156武隆区,0229城口县,0230丰都县,0231垫江县,0233忠县,0235云阳县,0236奉节县,0237巫山县,0238巫溪县,0240石柱土家族自治县,0241秀山土家族苗族自治县,0242酉阳土家族苗族自治县,0243彭水苗族土家族自治县;51四川省:0100成都市,0300自贡市,0400攀枝花市,0500泸州市,0600德阳市,0700绵阳市,0800广元市,0900遂宁市,1000内江市,1100乐山市,1300南充市,1400眉山市,1500宜宾市,1600广安市,1700达州市,1800雅安市,1900巴中市,2000资阳市,3200阿坝藏族羌族自治州,3300甘孜藏族自治州,3400凉山彝族自治州;52贵州省:0100贵阳市,0200六盘水市,0300遵义市,0400安顺市,0500毕节市,0600铜仁市,2300黔西南布依族苗族自治州,2600黔东南苗族侗族自治州,2700黔南布依族苗族自治州;53云南省:0100昆明市,0300曲靖市,0400玉溪市,0500保山市,0600昭通市,0700丽江市,0800普洱市,0900临沧市,2300楚雄彝族自治州,2500红河哈尼族彝族自治州,2600文山壮族苗族自治州,2800西双版纳傣族自治州,2900大理白族自治州,3100德宏傣族景颇族自治州,3300怒江傈僳族自治州,3400迪庆藏族自治州;54西藏自治区:0100拉萨市,0200日喀则市,0300昌都市,0400林芝市,0500山南市,0600那曲市,2500阿里地区;61陕西省:0100西安市,0200铜川市,0300宝鸡市,0400咸阳市,0500渭南市,0600延安市,0700汉中市,0800榆林市,0900安康市,1000商洛市;62甘肃省:0100兰州市,0200嘉峪关市,0300金昌市,0400白银市,0500天水市,0600武威市,0700张掖市,0800平凉市,0900酒泉市,1000庆阳市,1100定西市,1200陇南市,2900临夏回族自治州,3000甘南藏族自治州;63青海省:0100西宁市,0200海东市,2200海北藏族自治州,2300黄南藏族自治州,2500海南藏族自治州,2600果洛藏族自治州,2700玉树藏族自治州,2800海西蒙古族藏族自治州;64宁夏回族自治区:0100银川市,0200石嘴山市,0300吴忠市,0400固原市,0500中卫市;65新疆维吾尔自治区:0100乌鲁木齐市,0200克拉玛依市,0400吐鲁番市,0500哈密市,2300昌吉回族自治州,2700博尔塔拉蒙古自治州,2800巴音郭楞蒙古自治州,2900阿克苏地区,3000克孜勒苏柯尔克孜自治州,3100喀什地区,3200和田地区,4000伊犁哈萨克自治州,4200塔城地区,4300阿勒泰地区,9001石河子市,9002阿拉尔市,9003图木舒克市,9004五家渠市,9005北屯市,9006铁门关市,9007双河市,9008可克达拉市,9009昆玉市,9010胡杨河市,9011新星市,9012白杨市';
 let regionCache = null;
@@ -164,23 +308,49 @@ function regionName(province, city) {
 
 let uidCache = null;
 async function uid() {
-  if (uidCache) return uidCache;
-  const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
-  uidCache = String(p.userId); return uidCache;
+  if (!uidCache) uidCache = String((await mustMe()).profile.userId);
+  return uidCache;
 }
 function saveCookie(text) {
-  const m = {}; let x; const re = /(MUSIC_U|__csrf|MUSIC_A_T|MUSIC_R_T|NMTID)=([^;,\s]+)/g;
-  while ((x = re.exec(text))) m[x[1]] = x[2];
-  if (!m.MUSIC_U) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
-  nk.store.set('cookie', Object.keys(m).map(k => k + '=' + m[k]).join('; ')); uidCache = null;
+  const ck = authCookie(text);
+  if (!ck) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
+  nk.store.set('cookie', ck); uidCache = null;
 }
-const weblog = (action, json) => api('/weapi/feedback/weblog', { logs: JSON.stringify([{ action, json }]) });
+/**
+ * 取播放地址：从要的音质往下找。{ item } 完整的；{ trial } 只有试听；vip 是不是会员限制；error 给人看的原因。
+ * 客户端接口答了、但给不出完整的，自动时再问一次网页接口，两边认的登录可能不一样
+ */
+async function fetchStream(id, quality, own) {
+  const top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
+  const ask = async (level, o) => {
+    const { j, ch } = await call('song/enhance/player/url/v1', { ids: `[${id}]`, level, encodeType: 'flac' }, Object.assign({ ok: (x) => Array.isArray(x.data) }, own, o));
+    if (codeOf(j) !== 200) throw new Error(codeOf(j) === 301 ? '请先登录网易云' : (j.message || j.msg || '接口错误') + '（' + codeOf(j) + '）');
+    const d = (j.data || [])[0] || {};
+    if (d.fee === 1) out.vip = true;
+    if (!d.url) return ch;
+    const item = { url: d.url.replace(/^http:/, 'https:'), ext: (d.type || '').toLowerCase(), kbps: Math.round((d.br || 0) / 1000), level: d.level || level };
+    if (!d.freeTrialInfo) out.item = item;
+    else { out.vip = true; out.trial = out.trial || item; out.error = '这首歌只有试听片段，需要 VIP'; }
+    return ch;
+  };
+  let app = false;
+  for (let i = top; i >= 0 && !out.item; i--) {
+    try { app = (await ask(LEVELS[i])) === 'eapi' || app; } catch (e) {
+      out.error = e.message || out.error;
+      if (e.why || e.code || /^网络错误/.test(out.error)) return out;   // 换音质也没用，别再试
+    }
+  }
+  if (!out.item && app && transport() === 'auto') {
+    try { await ask(LEVELS[top], { only: 'weapi' }); if (out.item) { restFor('eapi', pathKey('song/enhance/player/url/v1'), 'reply'); noteSwitch('song/enhance/player/url/v1', 'eapi', 'weapi', 'reply'); } } catch (e) { /* 保留前面的原因 */ }
+  }
+  return out;
+}
+const weblog = (action, json) => api('feedback/weblog', { logs: JSON.stringify([{ action, json }]) }, { write: true, web: true, app: { host: 'clientlog.music.163.com' } });
 
 // ---------- 一起听 ----------
 // 只替「一起听」插件转发下面这张表里的接口：对方给参数，这里负责登录和加密，只把接口返回的房间数据交回去，Cookie 不出这个插件。
-// 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/listentogether_*.js；除 status 外它都走客户端加密（eapi）
+// 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/listentogether_*.js；除 status 外它都走客户端接口，这里照着固定走哪条，不跟着设置换，也不重发
 const TOGETHER_PEER = 'listen_together';
-const LT = '/api/listen/together/';
 const TOGETHER = {
   status: () => ['status/get', {}, true],
   create: () => ['room/create', { refer: 'songplay_more' }],
@@ -198,9 +368,8 @@ const TOGETHER = {
 async function together(op, d) {
   if (!loggedIn()) return { ok: false, code: 301, message: '请先登录网易云音乐', data: null, now: 0 };
   const [path, body, web] = TOGETHER[op](d || {});
-  const { j, now } = web ? await raw('/weapi/' + LT.slice(5) + path, body) : await eapiRaw(LT + path, body);
-  const code = Number(j.code === undefined ? 200 : j.code);
-  const risk = code === -460 || code === -462;
+  const { j, now } = await send(web ? 'weapi' : 'eapi', 'listen/together/' + path, body);
+  const code = codeOf(j), risk = isRisk(code);
   return { ok: code === 200, code, message: risk ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now: now || 0 };
 }
 /** 分享出来的短链接只看它跳到哪，不打开页面；只认网易自己的域名 */
@@ -218,14 +387,14 @@ async function resolveShare(url) {
 // ---------- 私信 ----------
 // 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/msg_*.js、send_text.js；
 // 返回的字段没有用真账号核对过，所以几种写法都认，认不出的只写一句「到网易云 App 里看」，不报错。
-// 内容不写日志；只有宿主因为用户点了发送才会调 sendMessage，一次一个人，失败不换通道、不重发
-const dmGet = (rel, data) => api('/weapi/' + rel, data);
-const dmPost = async (data) => (await eapiRaw('/api/msg/private/send', data)).j;
+// 内容不写日志；只有宿主因为用户点了发送才会调 sendMessage，一次一个人，失败不换接口、不重发
 const dmObj = (x) => { if (typeof x === 'string') { try { x = JSON.parse(x); } catch (e) { return null; } } return x && typeof x === 'object' ? x : null; };
 const dmNamed = (o, key) => { const x = dmObj(o && o[key]); return x && x.id && x.name ? x : null; };
 /** 一起听的邀请：消息里（文字、卡片的链接）同时有房间号和邀请人号，或者写着一起听又带短链接。短链接不去打开，用户点了进房才解析 */
 function dmInvite(m) {
   let s = JSON.stringify(m).replace(/\\+/g, '');
+  // 多人一起听是另一套房间，进不去
+  if (/multi_?(listen|share)|多人一起听/i.test(s)) return '';
   for (let i = 0; i < 3; i++) {
     const r = /room_?id["']?[=:]\s*["']?([\w-]{4,})/i.exec(s), u = /inviter_?(?:id|uid)["']?[=:]\s*["']?(\d{3,})/i.exec(s);
     if (r && u) return 'https://st.music.163.com/listen-together/share/?songId=&roomId=' + r[1] + '&inviterId=' + u[1];
@@ -234,35 +403,187 @@ function dmInvite(m) {
   }
   return /一起听/.test(s) ? (/https?:\/\/163cn\.tv\/\w+/i.exec(s) || [''])[0] : '';
 }
-/** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, song?, playlist?, album?, open? } */
+// 官方表情「[大笑]」这类：名字 → 图。对照表来自开源项目 dsh-netease-music 1.3.0（MIT，Copyright dylanzbot）的 src/client/utils/emoji.ts，图从网易云自己的图床加载，不随插件分发。
+// 前一张是经典表情（编号），后一张是「多多」「西西」系列（图片 id）；表里没有的保留文字
+const EMO_ID = "18:186 大笑:86 可爱:85 憨笑:359 色:95 亲亲:363 惊恐:96 流泪:356 亲:362 呆:352 哀伤:342 呲牙:343 吐舌:348 撇嘴:353 怒:361 奸笑:341 汗:97 痛苦:346 惶恐:354 生病:350 口罩:351 大哭:357 晕:355 发怒:115 开心:360 鬼脸:94 皱眉:87 流感:358 爱心:33 心碎:34 钟情:303 星星:309 生气:314 便便:89 强:13 弱:372 拜:14 牵手:379 跳舞:380 禁止:374 这边:262 爱意:106 示爱:376 嘴唇:367 狗:81 猫:78 猪:100 兔子:459 小鸡:450 公鸡:461 幽灵:116 圣诞:411 外星:101 钻石:52 礼物:107 男孩:0 女孩:1 蛋糕:337 圈:312 叉:313";
+const EMO_PIC = "多多大笑:109951163626285326 多多耍酷:109951163626286808 多多比耶:109951163626291112 多多大哭:109951163626288209 多多瞌睡:109951163626285332 多多难过:109951163626282475 多多笑哭:109951163626295026 多多可怜:109951163626289680 多多无语:109951163626291589 多多捂脸:109951163626287335 多多亲吻:109951163626285824 多多调皮:109951163626288207 西西心动:109951163626284860 西西发怒:109951163626291586 西西惊讶:109951163626290613 西西奸笑:109951163626285329 西西晕了:109951163626294527 西西机智:109951163626295022 西西惊吓:109951163626292571 西西流汗:109951163626281959 西西呕吐:109951163626287760 西西再见:109951163626290116 西西疑问:109951163626285827";
+const dmTable = (s) => { const o = {}; s.split(' ').forEach((x) => { const i = x.lastIndexOf(':'); o[x.slice(0, i)] = x.slice(i + 1); }); return o; };
+const EMO_IDS = dmTable(EMO_ID), EMO_PICS = dmTable(EMO_PIC);
+/** 图片 id → 网易云图床地址（公开的算法：id 和固定串异或后取 MD5） */
+function dmPicUrl(id, ext) {
+  const key = '3go8&$8*3*3h0k(2)2', s = String(id);
+  let x = ''; for (let i = 0; i < s.length; i++) x += String.fromCharCode(s.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+  const hex = nk.md5(x), T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = ''; for (let i = 0; i < 32; i += 6) { const h = hex.slice(i, i + 6), n = parseInt((h + '000000').slice(0, 6), 16); for (let k = 0; k < 4; k++) out += k * 3 < h.length * 2 ? T[(n >> (18 - 6 * k)) & 63] : '='; }
+  return 'https://p1.music.126.net/' + out + '/' + s + '.' + (ext || 'jpg');
+}
+/** 文字里认得出的表情：{ '[大笑]': 图片地址 } */
+function dmEmojis(text) {
+  const o = {}; let any = false;
+  (String(text).match(/\[[^\[\]\s]{1,12}\]/g) || []).forEach((t) => {
+    const n = t.slice(1, -1), u = Object.prototype.hasOwnProperty.call(EMO_PICS, n) ? dmPicUrl(EMO_PICS[n]) : Object.prototype.hasOwnProperty.call(EMO_IDS, n) ? 'https://s1.music.126.net/style/web2/emoji/emoji_' + EMO_IDS[n] + '@2x.png' : '';
+    if (u) { o[t] = u; any = true; }
+  });
+  return any ? o : null;
+}
+const DM_HOST = /^https:\/\/([\w-]+\.)*(126\.net|127\.net|163\.com|netease\.com|netease\.im)([/:?#]|$)/i;
+/** 只要网易自己域名的地址，http 换成 https；别的一律当没有 */
+const dmUrl = (u) => { const s = String(u || '').trim().replace(/^http:/i, 'https:'); return DM_HOST.test(s) ? s : ''; };
+const dmStr = (o, ...keys) => { for (const k of keys) if (o && (typeof o[k] === 'string' && o[k].trim() || typeof o[k] === 'number')) return String(o[k]).trim(); return ''; };
+const dmNum = (o, ...keys) => { for (const k of keys) { const n = Number(o && o[k]); if (n > 0) return n; } return 0; };
+/** 消息最外层里名字对得上 [re] 的那一项：对象、数组里的第一个、一段 JSON，或者直接就是个地址 */
+function dmPart(m, re) {
+  for (const k of Object.keys(m)) {
+    if (!re.test(k) || !m[k]) continue;
+    let v = m[k]; if (Array.isArray(v)) v = v[0];
+    const o = dmObj(v); if (o) return Array.isArray(o) ? dmObj(o[0]) : o;
+    if (typeof v === 'string' && /^https?:/i.test(v)) return { url: v };
+  }
+  return null;
+}
+/** 图片：{ url, w, h, gif }；没有地址但有图片 id 时自己拼。没拿到地址返回 null */
+function dmImage(o) {
+  if (!o) return null;
+  const type = dmStr(o, 'format', 'type', 'ext', 'suffix').toLowerCase();
+  let url = ''; for (const k of ['origUrl', 'originUrl', 'orgUrl', 'picUrl', 'imageUrl', 'imgUrl', 'url', 'src', 'thumbUrl', 'thumbnailUrl', 'smallUrl', 'coverUrl', 'webp']) if (!url) url = dmUrl(o[k]);
+  const id = dmStr(o, 'picId', 'picIdStr', 'imgId', 'imageId', 'nosId', 'docId', 'id');
+  const gif = type.includes('gif') || /\.gif([?#]|$)/i.test(url);
+  if (!url && /^\d{8,}$/.test(id)) url = dmPicUrl(id, gif ? 'gif' : 'jpg');
+  return url ? { url, w: dmNum(o, 'width', 'w', 'picWidth', 'imgWidth'), h: dmNum(o, 'height', 'h', 'picHeight', 'imgHeight'), gif } : null;
+}
+/** 视频：{ id, name, cover, ms, w, h }；id 交给 messageVideo 换播放地址，消息里直接带地址时就是地址 */
+function dmVideo(m) {
+  const log = dmPart(m, /mlog/i), o = log || dmPart(m, /^(video|videoinfo|shortvideo|vod)/i); if (!o) return null;
+  const d = dmObj(o.resource) || dmObj(o.mlogBaseData) || dmObj(o.video) || o, id = dmStr(d, 'vid', 'videoId', 'mlogId', 'id') || dmStr(o, 'vid', 'videoId', 'mlogId', 'id');
+  let url = ''; for (const k of ['playUrl', 'videoUrl', 'url']) if (!url && /\.(mp4|m3u8|mov)([?#]|$)/i.test(String(d[k] || ''))) url = dmUrl(d[k]);
+  if (!id && !url) return null;
+  return { id: url || (log ? 'mlog:' : 'video:') + id, name: dmStr(d, 'title', 'name', 'text', 'content'), cover: dmUrl(dmStr(d, 'coverUrl', 'cover', 'imgurl', 'picUrl', 'firstFrameUrl')), ms: dmNum(d, 'durationms', 'duration', 'playTime'), w: dmNum(d, 'width', 'w'), h: dmNum(d, 'height', 'h') };
+}
+/** 链接指向应用里就有的东西（orpheus:// 或网页地址，可能一层套一层地编码着）：{ kind, id } */
+function dmTarget(u) {
+  let s = String(u || '');
+  for (let i = 0; i < 4; i++) {
+    const r = /(?:orpheus:\/\/(?:nm\/)?|music\.163\.com\/(?:#\/|m\/|#\/m\/)?)(playlist|song|album|artist|mv|djradio|radio)(?:\/detail)?(?:\/|\?(?:[^#]*&)?id=)(\d+)/i.exec(s);
+    if (r) return { kind: r[1].toLowerCase(), id: r[2] };
+    if (!/%[0-9a-f]{2}/i.test(s)) break;
+    s = s.replace(/%([0-7][0-9a-f])/gi, (x, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+  return null;
+}
+/** 上面一段字、下面一张小卡片的那种消息（共享歌单通知、活动）：{ link } 或能在应用里打开的 { playlist } 等 */
+function dmNotice(m) {
+  const o = dmPart(m, /^(promotionurl|generalmsg|link|linkinfo|card|activity|notice(info|msg)?)$/i); if (!o) return null;
+  const title = dmStr(o, 'title', 'name', 'linkTitle', 'text'), cover = dmUrl(dmStr(o, 'coverUrl', 'cover', 'picUrl', 'imgUrl', 'imageUrl', 'icon'));
+  const sub = [dmStr(o, 'subTitle', 'subtitle', 'desc', 'text')].filter((x) => x !== title)[0] || '';
+  const at = ['nativeUrl', 'url', 'webUrl', 'linkUrl', 'targetUrl', 'jumpUrl', 'actionUrl'].map((k) => String(o[k] || ''));
+  if (!title && !cover) return null;
+  const to = at.map(dmTarget).find(Boolean), id = to && to.id, c = { id, name: title, cover };
+  if (to && to.kind === 'playlist') return { playlist: { id, name: title, cover, count: 0, creator: sub.replace(/^by\s+/i, '') } };
+  if (to && to.kind === 'album') return { album: { id, name: title, cover, count: 0, artist: sub } };
+  if (to && to.kind === 'artist') return { artist: c };
+  if (to && to.kind === 'mv') return { mv: Object.assign(c, { artist: sub }) };
+  if (to && /radio/.test(to.kind)) return { radio: Object.assign(c, { desc: sub }) };
+  return { link: { title: title || '打开链接', sub, cover, url: at.map(dmUrl).find((x) => /^https:\/\/([\w-]+\.)*(163|netease)\.com/i.test(x)) || '' } };
+}
+/** 只有类型和字段名、值的种类，没有内容、名字和地址：显示得不对时用户可以复制出来 */
+function dmShape(m) {
+  const kind = (v, d) => (v == null ? 'null' : Array.isArray(v) ? '[' + (v.length ? kind(v[0], d + 1) : '') + ']' : typeof v === 'object' ? (d > 2 ? '{…}' : '{' + Object.keys(v).slice(0, 40).filter((k) => /^\w{1,40}$/.test(k)).map((k) => k + ':' + kind(v[k], d + 1)).join(',') + '}')
+    : typeof v === 'string' ? (/^https?:/i.test(v) ? 'url' : /^orpheus:/i.test(v) ? 'orpheus' : /^\s*[{[]/.test(v) && dmObj(v) ? 'json' + kind(dmObj(v), d + 1) : v ? 'string' : '""') : typeof v);
+  return ('type=' + (/^\d+$/.test(String(m.type)) ? m.type : typeof m.type) + ' ' + kind(m, 0)).slice(0, 1500);
+}
+/** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, emojis?, debug?, 加上 song / playlist / album / artist / radio / mv / video / image / sticker / link / open 里的一样 } */
 function dmBody(raw) {
-  const m = dmObj(raw) || { msg: raw == null ? '' : String(raw) };
-  const promo = dmObj(m.promotionUrl) || {}, gen = dmObj(m.generalMsg) || {};
-  const say = [m.msg, promo.title, promo.text, gen.title, gen.subTitle, gen.inboxBriefContent, gen.noticeMsg].filter((x) => typeof x === 'string' && x.trim());
-  const out = { text: typeof m.msg === 'string' && m.msg.trim() ? m.msg : Array.from(new Set(say)).join('\n') };
-  const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), to = dmInvite(m);
-  if (to) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: '一起听邀请', button: '进房', value: to };
+  const m = dmObj(raw) || { type: 6, msg: raw == null ? '' : String(raw) };
+  const gen = dmObj(m.generalMsg) || {}, out = { text: dmStr(m, 'msg', 'text', 'content') || dmStr(gen, 'inboxBriefContent', 'noticeMsg') };
+  const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), ar = dmNamed(m, 'artist'), mv = dmNamed(m, 'mv') || dmNamed(m, 'mvInfo');
+  const pro = dmObj(m.program) || dmObj(m.djProgram) || dmObj(m.dj), dj = dmNamed(m, 'djRadio') || dmNamed(m, 'radio') || dmNamed(m, 'djradio') || dmNamed(m, 'dj'), to = dmInvite(m);
+  // 官方的邀请卡片：type 23，上面一句话，下面头像加「加入一起听」。认不出房间号的也画成卡片，只是没有进房
+  const card = Number(m.type) === 23 && /一起听/.test(dmStr(gen, 'title', 'noticeMsg')) || m.bizChannel === 'listen_together_private';
+  if (to || card) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: dmStr(gen, 'title') || '一起听邀请', button: '进房', value: to, cover: dmUrl(gen.cover) };
   else if (s) out.song = song(s);
   else if (p) out.playlist = plOf(p);
   else if (a) out.album = albumOf(a);
-  else if (!out.text) out.text = m.picInfo || m.picUrl ? '[图片]' : '[这条要到网易云 App 里看]';
+  else if (ar) { const x = artistOf(ar); out.artist = { id: x.id, name: x.name, cover: x.cover }; }
+  else if (pro && pro.mainSong && pro.mainSong.id) { const x = song(pro.mainSong); out.song = Object.assign(x, { title: pro.name || x.title, cover: pic(pro.coverUrl) || x.cover, artist: (dmObj(pro.dj) || {}).nickname || x.artist }); }
+  else if (dj) out.radio = { id: String(dj.id), name: dj.name, cover: pic(dj.picUrl), desc: dmStr(dj, 'rcmdtext', 'desc', 'category') };
+  else if (mv) { const x = mvOf(mv); out.mv = { id: x.id, name: x.name, cover: x.cover, artist: x.artist }; }
+  else {
+    const v = dmVideo(m), st = !v && dmImage(dmPart(m, /sticker|emoji|emoticon|emotion|expression/i)), im = !v && !st && dmImage(dmPart(m, /^(pic|img|image|photo)/i));
+    // 收藏的大表情也放在 picInfo 里，多一个表情包的号
+    const pack = im && dmNum(dmPart(m, /^pic/i), 'emojiGroupId');
+    if (v) out.video = v; else if (st) out.sticker = st; else if (im) out[pack ? 'sticker' : 'image'] = im; else Object.assign(out, dmNotice(m) || {});
+    // 官方自己会在 msg 里再写一遍「[图片]」
+    if ((im || st) && /^\[.{1,12}\]$/.test(out.text)) out.text = '';
+  }
+  const known = Object.keys(out).length > 1;
+  // 给旧版 App 看的提示，不是对方写的
+  if (/当前版本.{0,6}(无法|不支持)/.test(out.text)) out.text = '';
+  const said = dmObj(m.comment);
+  if (!known && !out.text && said) out.text = '[评论] ' + dmStr(said, 'content');
+  // 光有文字的普通消息（type 6）不用带
+  if (!to && !(Number(m.type) === 6 && !known && out.text)) out.debug = dmShape(m);
+  if (!known && !out.text) out.text = dmPart(m, /^(pic|img|image|photo)/i) ? '[图片]' : '[这条要到网易云 App 里看]';
+  const e = dmEmojis(out.text); if (e) out.emojis = e;
   return out;
 }
 /** 会话列表里的一行字 */
 function dmBrief(raw) {
   const b = dmBody(raw);
   if (b.open) return '[' + b.open.title + ']';
-  const card = b.song ? '[单曲] ' + b.song.title : b.playlist ? '[歌单] ' + b.playlist.name : b.album ? '[专辑] ' + b.album.name : '';
+  const n = (tag, x, k) => (x ? '[' + tag + ']' + (x[k || 'name'] ? ' ' + x[k || 'name'] : '') : '');
+  const card = n('单曲', b.song, 'title') || n('歌单', b.playlist) || n('专辑', b.album) || n('歌手', b.artist) || n('电台', b.radio) || n('MV', b.mv) || n('视频', b.video) || n('图片', b.image) || n('表情', b.sticker) || (b.text ? '' : b.link ? b.link.title : '');
   return [card, b.text].filter(Boolean).join(' ').slice(0, 120);
 }
 const dmUser = (u) => { const b = userBrief(u); return { uid: b.uid, name: b.name, avatar: b.avatar }; };
 const dmList = (j, ...keys) => { const d = dmObj(j.data) || {}; for (const k of keys) { if (Array.isArray(j[k])) return j[k]; if (Array.isArray(d[k])) return d[k]; } return Array.isArray(j.data) ? j.data : []; };
+const dmHas = (...keys) => ({ ok: (j) => { const d = dmObj(j.data) || {}; return Array.isArray(j.data) || keys.some((k) => Array.isArray(j[k]) || Array.isArray(d[k])); } });
 const dmMore = (j) => !!(j.more !== undefined ? j.more : (dmObj(j.data) || {}).more);
 function dmLogin() { if (!loggedIn()) throw new Error('请先登录网易云'); }
+/** 给一个人发一条，只走客户端接口、只发一次：出错就抛，不换通道、不重发 */
+async function dmOnce(id, rel, data) {
+  dmLogin();
+  const to = String(id);
+  if (!/^\d+$/.test(to)) throw new Error('没有认出收信人');
+  if (to === await uid()) throw new Error('网易云不能给自己发私信');
+  const { j } = await call(rel, data(to), APP_WRITE).catch((e) => { throw e.why === 'risk' ? new Error(e.message + '。这条没有发出去') : e; });
+  const code = codeOf(j);
+  if (code === 301) throw new Error('请先登录网易云');
+  if (code !== 200) throw new Error((j.message || j.msg || '网易云没有发出去') + '（' + code + '）');
+  const no = [].concat(j.sendblacklist || [], j.blacklist || []).map((x) => String((x && x.userId) || x));
+  if (no.includes(to)) throw new Error('对方的设置不接收你的私信');
+  return j;
+}
+const dmSend = async (id, data) => { await dmOnce(id, 'msg/private/send', (to) => Object.assign({}, data, { userIds: '[' + to + ']' })); return true; };
+
+// ---------- 设置页用到的 ----------
+const LANES = [{ value: 'auto', label: '自动' }, { value: 'eapi', label: NAMES.eapi }, { value: 'weapi', label: NAMES.weapi }];
+const hasVipSlot = nk.host.has('auth.slot') && nk.host.has('source.sessions');
+const clock = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+function laneText() {
+  const x = transport() === 'auto' ? resting('eapi') : null;
+  return '现在走' + NAMES[mainLane()] + (x ? '，客户端接口刚才' + WHY[x.why] + '，' + clock(x.until) + ' 后再试' : '');
+}
+/** 排查信息：走哪条、歇着哪些、最近换过几次。没有账号、歌曲和人的编号 */
+function debugInfo() {
+  resting('eapi');
+  return ['网易云 ' + VERSION + ' · ' + LANES.find((x) => x.value === transport()).label + ' · ' + laneText()]
+    .concat(Object.keys(rest).filter(resting).map((id) => '歇着 ' + id + ' ' + WHY[rest[id].why] + ' 到 ' + clock(rest[id].until)))
+    .concat((nk.store.get('routeLog') || []).map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why])).join('\n');
+}
+/** Beta 插件交过来的登录和设置（用户在 Beta 的设置页点「搬过去」才会来）：这边已经登录了就不动 */
+async function takeOver(d) {
+  if (nk.store.get('transport') == null && (d.transport === 'eapi' || d.transport === 'weapi')) nk.store.set('transport', d.transport);
+  if (nk.store.get('allowTrial') == null && typeof d.allowTrial === 'boolean') nk.store.set('allowTrial', d.allowTrial);
+  const had = loggedIn();
+  if (!had) { if (!d.cookie) return { ok: true, login: 'none' }; saveCookie(d.cookie); }
+  let name = ''; try { const a = await me(); if (a) name = a.profile.nickname || ''; } catch (e) { /* 名字只是给人看的 */ }
+  return { ok: true, login: had ? 'kept' : 'moved', name };
+}
 
 nk.register({
   // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
   async onPluginMessage({ from, topic, data }) {
+    if (from === 'netease_beta' && topic === 'beta.move') return takeOver(data || {});
     if (from !== TOGETHER_PEER) return null;
     const d = data || {};
     if (Object.prototype.hasOwnProperty.call(TOGETHER, topic)) return together(topic, d);
@@ -278,6 +599,8 @@ nk.register({
     { hosts: ['126.net', '163.com'], headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
       image: { contains: '/obj/', query: 'imageView=1&thumbnail={s}x{s}&type=webp', sizes: [160, 256, 512, 768], keepHttp: true } },
     { hosts: ['music.126.net'], image: { query: 'param={s}y{s}', sizes: [160, 256, 512, 768], keepHttp: true } },
+    // 私信里的图片、视频可能放在这几个网易自己的存储域名上
+    { hosts: ['127.net', 'netease.com', 'netease.im'], headers: { Referer: 'https://music.163.com/' } },
   ],
   // ---------- 搜索 ----------
   async search(q, type, page) {
@@ -286,85 +609,94 @@ nk.register({
       case 'playlist': return ((await searchRes(q, 1000, page)).playlists || []).map(plOf);
       case 'artist': return ((await searchRes(q, 100, page)).artists || []).map(o => artistOf(o));
       case 'user': return ((await searchRes(q, 1002, page)).userprofiles || []).map(userBrief);
-      case 'lyric': return details(((await searchRes(q, 1006, page)).songs || []).map(s => String(s.id)));
-      default: return details(((await searchRes(q, 1, page)).songs || []).map(s => String(s.id)));   // 搜索结果没有封面，补一次详情
+      case 'lyric': return fullSongs((await searchRes(q, 1006, page)).songs);
+      default: return fullSongs((await searchRes(q, 1, page)).songs);
     }
   },
-  async suggest(q) { return [...new Set((((await api('/weapi/search/suggest/keyword', { s: q })).result || {}).allMatch || []).map(a => a.keyword).filter(Boolean))]; },
-  async hotSearch() { return ((await api('/weapi/hotsearchlist/get')).data || []).map(a => a.searchWord).filter(Boolean); },
+  async suggest(q) { return [...new Set((((await api('search/suggest/keyword', { s: q }, 'result')).result || {}).allMatch || []).map(a => a.keyword).filter(Boolean))]; },
+  async hotSearch() { return ((await api('hotsearchlist/get', {}, 'data')).data || []).map(a => a.searchWord).filter(Boolean); },
   async details(ids) { return details(ids); },
+  /** 只查一首：别的设备接着放时，用它确认这首还在 */
+  async track(id) { return (await details([String(id)]))[0] || null; },
 
   // ---------- 播放 / 歌词 ----------
   async stream(id, quality) {
-    let err = '没有可用的播放地址（无版权或需要 VIP）';
-    for (let i = Math.min(Math.max(quality, 0), LEVELS.length - 1); i >= 0; i--) {
-      try {
-        const d = ((await api('/weapi/song/enhance/player/url/v1', { ids: `[${id}]`, level: LEVELS[i], encodeType: 'flac' })).data || [])[0];
-        if (!d || !d.url) continue;
-        if (d.freeTrialInfo) { err = '这首歌只有试听片段，需要 VIP'; continue; }
-        return { url: d.url.replace(/^http:/, 'https:'), ext: (d.type || '').toLowerCase(), kbps: Math.round((d.br || 0) / 1000), level: d.level || LEVELS[i] };
-      } catch (e) { err = e.message || err; }
-    }
-    return { error: err };
+    const r = await fetchStream(id, quality);
+    if (r.item) return r.item;
+    if (r.trial && nk.store.get('allowTrial') === true) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP' });
+    return r.vip ? { error: r.error, restriction: 'vip' } : { error: r.error };
+  },
+  /** 主账号因为会员限制放不了时，本体拿「会员播放账号」的凭证来取一次在线播放地址；读不到、也不碰主账号 */
+  async resolvePlayback(id, quality, primary, ctx) {
+    const ck = authCookie(ctx && ctx.credential && ctx.credential.cookie);
+    if (!ck) return { status: 'relogin' };
+    const own = { cookie: ck };
+    try {
+      const r = await fetchStream(id, quality, own);
+      if (r.item) return Object.assign({ status: 'ok', badge: '会员播放账号' }, r.item);
+      const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true, cookie: ck })).j;
+      return [200, 301].includes(codeOf(j)) && !j.profile ? { status: 'relogin' } : null;
+    } catch (e) { return { status: 'temporaryError' }; }
   },
   async lyric(id) {
-    const j = await api('/weapi/song/lyric', { id, lv: -1, tv: -1, rv: -1, kv: -1, yv: -1, ytv: -1, _nmclfl: 1 });
+    const j = await api('song/lyric', { id, lv: -1, tv: -1, rv: -1, kv: -1, yv: -1, ytv: -1, _nmclfl: 1 }, { ok: (x) => !!(x.lrc || x.yrc || x.nolyric || x.uncollected) });
     return { lrc: (j.lrc && j.lrc.lyric) || '', tr: (j.tlyric && j.tlyric.lyric) || null, yrc: (j.yrc && j.yrc.lyric) || null };
   },
 
   // ---------- 歌单 / 专辑 / 歌手 / 用户 ----------
   async playlist(id) {
-    const ids = ((await api('/weapi/v6/playlist/detail', { id, n: 0, s: 0 })).playlist || {}).trackIds || [];
+    const ids = ((await api('v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds || [];
     return details(ids.map(x => String(x.id)));
   },
-  async playlistSubscribed(id) { return !!(((await api('/weapi/v6/playlist/detail', { id, n: 0, s: 0 })).playlist || {}).subscribed); },
+  async playlistSubscribed(id) { return !!(((await api('v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).subscribed); },
   async album(id) {
-    const j = await api('/weapi/v1/album/' + id);
+    const j = await api('v1/album/' + id, {}, 'album');
     if (!j.album) throw new Error('没有找到这张专辑');
     const al = albumOf(j.album);
     return { album: al, tracks: (j.songs || []).map(s => { const t = song(s); if (!t.cover) t.cover = al.cover; return t; }) };
   },
   async artist(id) {
     try {
-      const j = await api('/weapi/v1/artist/' + id);
+      const j = await api('v1/artist/' + id, {}, 'artist');
       if (!j.artist) return null;
       const a = j.artist;
       return { name: a.name, cover: pic(a.picUrl), desc: a.briefDesc || '', songs: a.musicSize || 0, albums: a.albumSize || 0, followed: !!a.followed, tracks: (j.hotSongs || []).map(song) };
     } catch (e) {
       // 没有这位歌手（id 不存在 404、id 不是数字 400）：返回 null，本体显示「歌手不存在」
       if (/（(404|400)）$/.test(e.message || '')) return null;
-      // 老接口被拦时，换成 头部信息 + 热门 50 首
-      const d = (await api('/weapi/artist/head/info/get', { id })).data; if (!d || !d.artist) throw e;
-      const a = d.artist, hot = (await api('/weapi/artist/top/song', { id })).songs || [];
+      if (/^网络错误/.test(e.message || '')) throw e;
+      // 老接口答得不对时，换成 头部信息 + 热门 50 首
+      const d = (await api('artist/head/info/get', { id }, 'data')).data; if (!d || !d.artist) throw e;
+      const a = d.artist, hot = (await api('artist/top/song', { id }, 'songs')).songs || [];
       return { name: a.name, cover: pic(a.cover || a.avatar), desc: a.briefDesc || '', songs: a.musicSize || 0, albums: a.albumSize || 0, followed: !!(d.user && d.user.followed), tracks: hot.map(song) };
     }
   },
   async artistAlbums(id, offset, limit) {
-    const j = await api('/weapi/artist/albums/' + id, { limit: limit || 60, offset: offset || 0, total: true });
+    const j = await api('artist/albums/' + id, { limit: limit || 60, offset: offset || 0, total: true }, 'hotAlbums');
     return { items: (j.hotAlbums || []).map(albumOf), more: !!j.more };
   },
   async user(id) {
-    const j = await api('/weapi/v1/user/detail/' + id), p = j.profile; if (!p) throw new Error('没有找到这个用户');
+    const j = await api('v1/user/detail/' + id, {}, 'profile'), p = j.profile; if (!p) throw new Error('没有找到这个用户');
     return { uid: String(id), name: p.nickname, avatar: pic(p.avatarUrl), bg: pic(p.backgroundUrl), signature: p.signature || '', level: j.level || 0, listened: j.listenSongs || 0, follows: p.follows || 0, fans: p.followeds || 0, followed: !!p.followed, createDays: j.createDays || 0 };
   },
   // 关注 / 粉丝：都按最新关注的在前，offset 翻页
   async userFollows(u, offset, limit) {
-    const j = await api('/weapi/user/getfollows/' + u, { offset: offset || 0, limit: limit || 30, order: true });
+    const j = await api('user/getfollows/' + u, { offset: offset || 0, limit: limit || 30, order: true }, 'follow');
     return { items: (j.follow || []).map(userBrief), more: !!j.more };
   },
   async userFans(u, offset, limit) {
-    const j = await api('/weapi/user/getfolloweds', { userId: u, time: '0', offset: offset || 0, limit: limit || 30, getcounts: 'true' });
+    const j = await api('user/getfolloweds', { userId: u, time: '0', offset: offset || 0, limit: limit || 30, getcounts: 'true' }, { ok: (x) => !!x.followeds, app: { rel: 'user/getfolloweds/' + u } });
     return { items: (j.followeds || []).map(userBrief), more: !!j.more };
   },
   async userPlaylists(u) {
-    const a = (await api('/weapi/user/playlist', { uid: u, limit: 200, offset: 0, includeVideo: true })).playlist || [];
+    const a = (await api('user/playlist', { uid: u, limit: 200, offset: 0, includeVideo: true }, 'playlist')).playlist || [];
     return a.map((p, i) => Object.assign(plOf(p), { liked: i === 0 || p.specialType === 5, mine: String((p.creator || {}).userId) === String(u) }));
   },
 
   // ---------- 发现 ----------
   async daily() {
-    if (loggedIn()) try { const d = ((await api('/weapi/v3/discovery/recommend/songs')).data || {}).dailySongs; if (d && d.length) return d.map(song); } catch (e) {}
-    const a = (await api('/weapi/v1/discovery/new/songs', { areaId: 0, total: true })).data || [];
+    if (loggedIn()) try { const d = ((await api('v3/discovery/recommend/songs', {}, 'data.dailySongs')).data || {}).dailySongs; if (d && d.length) return d.map(song); } catch (e) {}
+    const a = (await api('v1/discovery/new/songs', { areaId: 0, total: true }, 'data')).data || [];
     return details(a.slice(0, 30).map(s => String(s.id)));
   },
   // 私人 FM：不带模式就是默认推荐；带模式走 radio/get 的 mode / subMode（场景模式写成 SCENE_RCMD:子模式）
@@ -375,43 +707,43 @@ nk.register({
     ];
   },
   async fm(mode) {
-    if (!mode || mode === 'DEFAULT') return ((await api('/weapi/v1/radio/get')).data || []).map(song);
+    if (!mode || mode === 'DEFAULT') return ((await api('v1/radio/get', {}, 'data')).data || []).map(song);
     const [m, sub] = String(mode).split(':');
-    const d = (await api('/weapi/v1/radio/get', sub ? { mode: m, subMode: sub, limit: 3 } : { mode: m, limit: 3 })).data || [];
+    const d = (await api('v1/radio/get', sub ? { mode: m, subMode: sub, limit: 3 } : { mode: m, limit: 3 }, 'data')).data || [];
     // 个别模式（账号听歌太少时）可能给空的：退回默认推荐，FM 不会断
-    return d.length ? d.map(song) : ((await api('/weapi/v1/radio/get')).data || []).map(song);
+    return d.length ? d.map(song) : ((await api('v1/radio/get', {}, 'data')).data || []).map(song);
   },
-  async fmTrash(id) { await api('/weapi/radio/trash/add', { songId: id, alg: 'RT', time: 25 }); },
+  async fmTrash(id) { await api('radio/trash/add', { songId: id, alg: 'RT', time: 25 }, WRITE_WEB); },
   async toplists() {
-    let a; try { a = (await api('/weapi/toplist')).list; } catch (e) {}
+    let a; try { a = (await api('toplist', {}, 'list')).list; } catch (e) {}
     if (!a) a = (await plainGet('/api/toplist')).list || [];
     return a.map(o => Object.assign(plOf(o), { desc: o.updateFrequency || '' }));
   },
-  async recPlaylists() { return ((await api('/weapi/personalized/playlist', { limit: 30, total: true, n: 1000 })).result || []).map(plOf); },
+  async recPlaylists() { return ((await api('personalized/playlist', { limit: 30, total: true, n: 1000 }, 'result')).result || []).map(plOf); },
   async categories() {
-    const l = (await api('/weapi/playlist/catalogue')).sub || [];
+    const l = (await api('playlist/catalogue', {}, 'sub')).sub || [];
     return ['全部'].concat(l.filter(x => x.hot).concat(l.filter(x => !x.hot)).map(x => x.name));
   },
-  async square(cat, offset) { const j = await api('/weapi/playlist/list', { cat, order: 'hot', limit: 30, offset, total: true }); return { items: (j.playlists || []).map(plOf), more: !!j.more }; },
-  async newAlbums(area, offset) { return ((await api('/weapi/album/new', { limit: 30, offset, total: true, area })).albums || []).map(albumOf); },
+  async square(cat, offset) { const j = await api('playlist/list', { cat, order: 'hot', limit: 30, offset, total: true }, 'playlists'); return { items: (j.playlists || []).map(plOf), more: !!j.more }; },
+  async newAlbums(area, offset) { return ((await api('album/new', { limit: 30, offset, total: true, area }, 'albums')).albums || []).map(albumOf); },
   async newSongs(area) {
-    const l = ((await api('/weapi/v1/discovery/new/songs', { areaId: area, total: true })).data || []).map(song);
+    const l = ((await api('v1/discovery/new/songs', { areaId: area, total: true }, 'data')).data || []).map(song);
     return l.some(t => !t.cover) ? details(l.map(t => t.id)) : l;
   },
-  async historyDates() { if (!loggedIn()) throw new Error('请先登录'); return ((await api('/weapi/discovery/recommend/songs/history/recent')).data || {}).dates || []; },
+  async historyDates() { if (!loggedIn()) throw new Error('请先登录'); return ((await api('discovery/recommend/songs/history/recent', {}, 'data')).data || {}).dates || []; },
   // 风格日推：风格分几组（曲风、情绪、场景、语种…），一次只能选同一组里的几个标签；选择存在账号上
   async dailyStyles() {
     if (!loggedIn()) throw new Error('请先登录');
-    return (((await api('/weapi/homepage/daily/song/config/get')).data || {}).categorys || []).map(styleGroup).filter(g => g.id && g.tags.length);
+    return (((await api('homepage/daily/song/config/get', {}, 'data')).data || {}).categorys || []).map(styleGroup).filter(g => g.id && g.tags.length);
   },
   async dailyStyleSongs() {
     if (!loggedIn()) throw new Error('请先登录');
-    const d = (await api('/weapi/homepage/category/daily/song/list')).data || {};
+    const d = (await api('homepage/category/daily/song/list', {}, 'data')).data || {};
     const g = d.tags ? styleGroup(d.tags) : null;
     return { items: (d.dailySongs || []).map(song), picked: g && g.id ? { group: g.id, tags: g.tags.map(t => t.id) } : null };
   },
   async setDailyStyle(group, tags) {
-    const j = await api('/weapi/homepage/daily/song/tag/save', { tags: JSON.stringify({ tagIds: (tags || []).map(Number), categoryId: Number(group) }) });
+    const j = await api('homepage/daily/song/tag/save', { tags: JSON.stringify({ tagIds: (tags || []).map(Number), categoryId: Number(group) }) }, WRITE_WEB);
     if (j.data && j.data.saveSuccess === false) throw new Error('网易云没有保存这个风格');
   },
   // 心动模式：以一首歌为起点，从歌单（通常是「我喜欢」）里挑歌，夹着相似推荐。
@@ -419,20 +751,20 @@ nk.register({
   // 接口没给这个字段时，退回按歌单比对，不在歌单里的算推荐
   async heartbeat(id, playlistId) {
     if (!loggedIn()) throw new Error('请先登录');
-    const d = ((await api('/weapi/playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 })).data || []).filter(o => o && o.songInfo);
+    const d = ((await api('playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 }, 'data')).data || []).filter(o => o && o.songInfo);
     let isRec = (o) => o.recommended === true;
     if (d.length && !d.some(o => typeof o.recommended === 'boolean')) {
-      const ids = new Set(((((await api('/weapi/v6/playlist/detail', { id: playlistId, n: 0, s: 0 })).playlist || {}).trackIds) || []).map(x => String(x.id)));
+      const ids = new Set(((((await api('v6/playlist/detail', { id: playlistId, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds) || []).map(x => String(x.id)));
       isRec = (o) => ids.size > 0 && String(o.songInfo.id) !== String(id) && !ids.has(String(o.songInfo.id));
     }
     return d.map(o => isRec(o) ? Object.assign(song(o.songInfo), { rec: true }) : song(o.songInfo));
   },
-  async historySongs(date) { return (((await api('/weapi/discovery/recommend/songs/history/detail', { date })).data || {}).songs || []).map(song); },
-  async simiSongs(id) { return details(((await api('/weapi/v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 })).songs || []).map(s => String(s.id))); },
-  async simiArtists(id) { return ((await api('/weapi/discovery/simiArtist', { artistid: id })).artists || []).map(o => artistOf(o)); },
+  async historySongs(date) { return (((await api('discovery/recommend/songs/history/detail', { date }, 'data')).data || {}).songs || []).map(song); },
+  async simiSongs(id) { return details(((await api('v1/discovery/simiSong', { songid: id, limit: 50, offset: 0 }, 'songs')).songs || []).map(s => String(s.id))); },
+  async simiArtists(id) { return ((await api('discovery/simiArtist', { artistid: id }, 'artists')).artists || []).map(o => artistOf(o)); },
   /** 音乐百科：歌曲「相关信息」页里的 SONG_PLAY_ABOUT_SONG_BASIC 区块（曲风、推荐标签、语种、BPM、获奖、影视节目…），不登录也能拿 */
   async songWiki(id) {
-    const j = await api('/weapi/song/play/about/block/page', { songId: String(id) });
+    const j = await api('song/play/about/block/page', { songId: String(id) }, 'data');
     const blk = ((j.data || {}).blocks || []).find(b => b && b.code === 'SONG_PLAY_ABOUT_SONG_BASIC');
     if (!blk) return { items: [] };
     const txt = (a) => (a || []).map(x => x && (x.text || x.title)).filter(Boolean);
@@ -445,41 +777,42 @@ nk.register({
     }).filter(x => x.title && x.values.length);
     return { items };
   },
-  async simiPlaylists(id) { return ((await api('/weapi/discovery/simiPlaylist', { songid: id, limit: 50, offset: 0 })).playlists || []).map(plOf); },
+  async simiPlaylists(id) { return ((await api('discovery/simiPlaylist', { songid: id, limit: 50, offset: 0 }, 'playlists')).playlists || []).map(plOf); },
 
   // ---------- 评论 ----------
   async comments(id, hot, offset, before) {
-    if (hot) try {
-      const d = (await api('/weapi/v2/resource/comments', { threadId: 'R_SO_4_' + id, pageNo: Math.floor(offset / 20) + 1, pageSize: 20, cursor: 'normalHot#' + offset, sortType: 2, showInner: true })).data;
-      if (d && d.comments) return { items: d.comments.map(commentOf), total: d.totalCount || 0 };
-    } catch (e) {}
-    const j = await api(hot ? '/weapi/v1/resource/hotcomments/R_SO_4_' + id : '/weapi/v1/resource/comments/R_SO_4_' + id, { rid: id, limit: 20, offset, beforeTime: before || 0 });
+    // 新接口的楼中楼条数更全；它答得不对时用老接口
+    const { j: n } = await call('v2/resource/comments', {
+      threadId: 'R_SO_4_' + id, pageNo: Math.floor(offset / 20) + 1, pageSize: 20, cursor: hot ? 'normalHot#' + offset : String(before || 0), sortType: hot ? 2 : 3, showInner: true,
+    }, { ok: (x) => !!x.data && Array.isArray(x.data.comments) });
+    if (n.data && Array.isArray(n.data.comments)) return { items: n.data.comments.map(commentOf), total: n.data.totalCount || 0 };
+    const j = await api((hot ? 'v1/resource/hotcomments/R_SO_4_' : 'v1/resource/comments/R_SO_4_') + id, { rid: id, limit: 20, offset, beforeTime: before || 0 }, hot ? 'hotComments' : 'comments');
     return { items: ((hot ? j.hotComments : j.comments) || []).map(commentOf), total: j.total || 0 };
   },
   async commentFloor(id, parent, cursor) {
-    const d = (await api('/weapi/resource/comment/floor/get', { parentCommentId: parent, threadId: 'R_SO_4_' + id, time: cursor, limit: 20 })).data || {};
+    const d = (await api('resource/comment/floor/get', { parentCommentId: parent, threadId: 'R_SO_4_' + id, time: cursor, limit: 20 }, 'data')).data || {};
     const items = (d.comments || []).map(commentOf);
     return { items, next: d.hasMore ? (d.time || (items.length ? items[items.length - 1].time : -1)) : -1 };
   },
-  async commentLike(id, cid, on) { await api(`/weapi/v1/comment/${on ? 'like' : 'unlike'}`, { threadId: 'R_SO_4_' + id, commentId: cid }); },
+  async commentLike(id, cid, on) { await api(`v1/comment/${on ? 'like' : 'unlike'}`, { threadId: 'R_SO_4_' + id, commentId: cid }, WRITE_WEB); },
   async commentPost(id, content, replyTo) {
     const d = { threadId: 'R_SO_4_' + id, content }; if (replyTo) d.commentId = replyTo;
-    await api(`/weapi/resource/comments/${replyTo ? 'reply' : 'add'}`, d);
+    await api(`resource/comments/${replyTo ? 'reply' : 'add'}`, d, WRITE_WEB);
   },
 
   // ---------- 账号 ----------
   async account() {
     if (!loggedIn()) return null;
-    // 接口正常但没有 profile：登录失效，返回 null（宿主据此显示未登录）；网络错误、风控照常抛错，宿主会沿用上次的账号并重试
-    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) return null;
+    // 登录失效返回 null（宿主据此显示未登录）；网络错误、风控照常抛错，宿主会沿用上次的账号并重试
+    const a = await me(), p = a && a.profile; if (!p) { uidCache = null; return null; }
     uidCache = String(p.userId);
     return { uid: uidCache, name: p.nickname, avatar: pic(p.avatarUrl) };
   },
   // ---------- 编辑个人资料（宿主 profile.edit） ----------
   async profileInfo() {
-    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
+    const p = (await mustMe()).profile;
     let d = {};
-    try { d = await api('/weapi/v1/user/detail/' + p.userId); } catch (e) { d = {}; }
+    try { d = await api('v1/user/detail/' + p.userId, {}, 'profile'); } catch (e) { d = {}; }
     const dp = d.profile || {};
     // 没填生日时网易云给负数或 1900 年前后，按没设置算
     const bd = Number(p.birthday);
@@ -497,8 +830,8 @@ nk.register({
   // 网易云的资料接口要整份提交：先读一遍，只换掉这次传来的那几项
   async updateProfile(info) {
     info = info || {};
-    const p = (await api('/weapi/w/nuser/account/get')).profile; if (!p) throw new Error('登录已失效，请重新登录');
-    const { j } = await raw('/weapi/user/profile/update', {
+    const p = (await mustMe()).profile;
+    const { j } = await call('user/profile/update', {
       avatarImgId: '0',
       birthday: info.birthday != null ? Number(info.birthday) : p.birthday,
       province: info.province != null ? Number(info.province) : p.province,
@@ -506,20 +839,20 @@ nk.register({
       gender: info.gender != null ? Number(info.gender) : (p.gender || 0),
       nickname: info.name != null ? String(info.name) : p.nickname,
       signature: info.signature != null ? String(info.signature) : (p.signature || ''),
-    });
+    }, { write: true, fine: [505] });
     if (j.code === 505) throw new Error('这个昵称已经有人用了');
     if (j.code !== 200) throw new Error((j.message || j.msg || '保存失败') + '（' + j.code + '）');
   },
   // 换头像：传图后把图片 id 设成头像
   async avatarUpload(jpegBase64) {
-    await api('/weapi/user/avatar/upload/v1', { imgid: await nosUpload(jpegBase64, 'avatar_') });
+    await api('user/avatar/upload/v1', { imgid: await nosUpload(jpegBase64, 'avatar_') }, WRITE);
   },
   // 自己的会员：黑胶 SVIP / 黑胶 VIP / 音乐包里还没过期的那个，带黑胶等级和到期时间；不是会员返回 null
   async vipInfo() {
     if (!loggedIn()) return null;
     const u = await uid(), now = Date.now();
     let d = null;
-    try { d = (await api('/weapi/music-vip-membership/client/vip/info', { userId: u })).data; } catch (e) { d = null; }
+    try { d = (await api('music-vip-membership/client/vip/info', { userId: u }, 'data')).data; } catch (e) { d = null; }
     if (d) {
       const live = (o) => o && Number(o.expireTime) > now ? Number(o.expireTime) : 0;
       const level = Number(d.redVipLevel) > 0 ? Number(d.redVipLevel) : 0;
@@ -530,51 +863,51 @@ nk.register({
       return null;
     }
     // 会员接口没拿到：退回账号里的会员类型（没有等级和到期时间）
-    const a = (await api('/weapi/w/nuser/account/get')).account || {};
+    const a = (await mustMe()).account || {};
     if (a.vipType === 11) return { name: '黑胶 VIP' };
     if (a.vipType === 10) return { name: '音乐包' };
     return null;
   },
   async myPlaylists() { if (!loggedIn()) return []; const u = await uid(); return this.userPlaylists(u); },
-  async like(id, on) { await api('/weapi/radio/like', { alg: 'itembased', trackId: id, like: on, time: '3' }); },
-  async createPlaylist(name, priv) { const j = await api('/weapi/playlist/create', { name, privacy: priv ? '10' : '0', type: 'NORMAL' }); return String((j.playlist && j.playlist.id) || j.id || ''); },
-  async deletePlaylist(id) { await api('/weapi/playlist/remove', { ids: `[${id}]` }); },
+  async like(id, on) { await api('radio/like', { alg: 'itembased', trackId: id, like: on, time: '3' }, WRITE_WEB); },
+  async createPlaylist(name, priv) { const j = await api('playlist/create', { name, privacy: priv ? '10' : '0', type: 'NORMAL' }, WRITE_WEB); return String((j.playlist && j.playlist.id) || j.id || ''); },
+  async deletePlaylist(id) { await api('playlist/remove', { ids: `[${id}]` }, WRITE_WEB); },
   async editPlaylist(pid, op, ids) {
-    const { j } = await raw('/weapi/playlist/manipulate/tracks', { op, pid, trackIds: JSON.stringify(ids), imme: 'true' });
+    const { j } = await call('playlist/manipulate/tracks', { op, pid, trackIds: JSON.stringify(ids), imme: 'true' }, { write: true, fine: [502] });
     if (j.code === 502) throw new Error('歌曲已经在歌单里了');
     if (j.code !== 200) throw new Error((j.message || '操作失败') + '（' + j.code + '）');
   },
   // ---------- 编辑自建歌单（宿主 playlist.edit） ----------
   async playlistInfo(id) {
-    const p = (await api('/weapi/v6/playlist/detail', { id, n: 0, s: 0 })).playlist || {};
+    const p = (await api('v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {};
     return { name: p.name || '', cover: pic(p.coverImgUrl), desc: p.description || '' };
   },
   async updatePlaylist(id, info) {
     info = info || {};
-    if (info.name != null) await api('/weapi/playlist/update/name', { id, name: String(info.name) });
-    if (info.desc != null) await api('/weapi/playlist/desc/update', { id, desc: String(info.desc) });
+    if (info.name != null) await api('playlist/update/name', { id, name: String(info.name) }, WRITE);
+    if (info.desc != null) await api('playlist/desc/update', { id, desc: String(info.desc) }, WRITE);
   },
   // 换封面：先把 jpg 传到网易云的图床，再把图片 id 设成歌单封面。只有支持 nk.http bodyBase64 的宿主（playlist.edit）才会调它
   async playlistCover(id, jpegBase64) {
-    await api('/weapi/playlist/cover/update', { id, coverImgId: await nosUpload(jpegBase64, 'cover_') });
+    await api('playlist/cover/update', { id, coverImgId: await nosUpload(jpegBase64, 'cover_') }, WRITE_WEB);
   },
   // 歌单曲目顺序：ids 是完整的新顺序
   async reorderPlaylist(pid, ids) {
-    const { j } = await raw('/weapi/playlist/manipulate/tracks', { op: 'update', pid, trackIds: JSON.stringify(ids.map(Number)), imme: 'true' });
+    const { j } = await call('playlist/manipulate/tracks', { op: 'update', pid, trackIds: JSON.stringify(ids.map(Number)), imme: 'true' }, WRITE);
     if (j.code !== 200) throw new Error((j.message || '调整顺序失败') + '（' + j.code + '）');
   },
-  async subscribePlaylist(id, on) { await api(`/weapi/playlist/${on ? 'subscribe' : 'unsubscribe'}`, { id }); },
-  async followArtist(id, on) { await api(`/weapi/artist/${on ? 'sub' : 'unsub'}`, { artistId: id, artistIds: `[${id}]` }); },
-  async followUser(id, on) { await api(`/weapi/user/${on ? 'follow' : 'delfollow'}/${id}`); },
-  async subAlbum(id, on) { await api(`/weapi/album/${on ? 'sub' : 'unsub'}`, { id }); },
-  async subAlbums() { return ((await api('/weapi/album/sublist', { limit: 200, offset: 0, total: true })).data || []).map(albumOf); },
-  async subArtists() { return ((await api('/weapi/artist/sublist', { limit: 200, offset: 0, total: true })).data || []).map(o => artistOf(o, true)); },
+  async subscribePlaylist(id, on) { await api(`playlist/${on ? 'subscribe' : 'unsubscribe'}`, { id }, WRITE_WEB); },
+  async followArtist(id, on) { await api(`artist/${on ? 'sub' : 'unsub'}`, { artistId: id, artistIds: `[${id}]` }, WRITE_WEB); },
+  async followUser(id, on) { await api(`user/${on ? 'follow' : 'delfollow'}/${id}`, {}, WRITE_WEB); },
+  async subAlbum(id, on) { await api(`album/${on ? 'sub' : 'unsub'}`, { id }, WRITE_WEB); },
+  async subAlbums() { return ((await api('album/sublist', { limit: 200, offset: 0, total: true }, 'data')).data || []).map(albumOf); },
+  async subArtists() { return ((await api('artist/sublist', { limit: 200, offset: 0, total: true }, 'data')).data || []).map(o => artistOf(o, true)); },
   async playRecord(u, week) {
-    const j = await api('/weapi/v1/play/record', { uid: u, type: week ? 1 : 0 });
+    const j = await api('v1/play/record', { uid: u, type: week ? 1 : 0 }, week ? 'weekData' : 'allData');
     return ((week ? j.weekData : j.allData) || []).map(o => ({ track: song(o.song), count: o.playCount || o.score || 0 }));
   },
   async signin() {
-    const { j } = await raw('/weapi/point/dailyTask', { type: 1 });
+    const { j } = await call('point/dailyTask', { type: 1 }, { write: true, fine: [-2], app: { data: { type: 0 } } });   // 手机签到是 0，网页签到是 1
     switch (j.code) { case 200: return { done: true, message: '签到成功，经验 +' + (j.point || 0) }; case -2: return { done: true, message: '今天已经签到过了' }; case 301: return { done: false, message: '请先登录' }; default: return { done: false, message: j.msg || '签到失败' }; }
   },
   async scrobbleStart(id) { await weblog('startplay', { id, type: 'song', mainsite: '1', mainsiteWeb: '1', content: 'id=' }); },
@@ -582,7 +915,7 @@ nk.register({
   async cloud() {
     const out = [];
     for (let off = 0; off <= 3000;) {
-      const j = await api('/weapi/v1/cloud/get', { limit: 200, offset: off }); const a = j.data || [];
+      const j = await api('v1/cloud/get', { limit: 200, offset: off }, 'data'); const a = j.data || [];
       a.forEach(o => {
         const sim = o.simpleSong;
         if (sim && sim.name) { const t = song(sim); if (!t.cover && sim.al) t.cover = pic(sim.al.picUrl); out.push(t); }
@@ -597,7 +930,7 @@ nk.register({
   /** 会话列表，新的在前 */
   async messageThreads(offset, limit) {
     dmLogin();
-    const me = await uid(), j = await dmGet('msg/private/users', { offset: offset || 0, limit: limit || 30, total: 'true' });
+    const me = await uid(), j = await api('msg/private/users', { offset: offset || 0, limit: limit || 30, total: 'true' }, dmHas('msgs', 'users', 'list'));
     const items = dmList(j, 'msgs', 'users', 'list').map((x) => {
       const u = [x.fromUser, x.toUser, x.user].map(dmObj).find((o) => o && o.userId && String(o.userId) !== me);
       return u ? { user: dmUser(u), text: dmBrief(x.lastMsg !== undefined ? x.lastMsg : x.msg), time: Number(x.lastMsgTime || x.time) || 0, unread: Number(x.newMsgCount) || 0 } : null;
@@ -607,7 +940,7 @@ nk.register({
   /** 和一个人的对话；before 是已经有的最早一条的时间，0 从最新的开始 */
   async messages(id, before, limit) {
     dmLogin();
-    const me = await uid(), j = await dmGet('msg/private/history', { userId: id, limit: limit || 30, time: before || 0, total: 'true' });
+    const me = await uid(), j = await api('msg/private/history', { userId: id, limit: limit || 30, time: before || 0, total: 'true' }, dmHas('msgs', 'list'));
     const items = dmList(j, 'msgs', 'list').map((x) => {
       const from = dmObj(x.fromUser) || {}, time = Number(x.time || x.lastMsgTime) || 0;
       return Object.assign({ id: String(x.id || x.msgId || ''), mine: String(from.userId || x.fromUserId || '') === me, time }, dmBody(x.msg !== undefined ? x.msg : x.lastMsg));
@@ -616,31 +949,46 @@ nk.register({
   },
   /** 给一个人发一条文字 */
   async sendMessage(id, text) {
-    dmLogin();
-    const to = String(id), msg = String(text || '').trim();
-    if (!/^\d+$/.test(to)) throw new Error('没有认出收信人');
+    const msg = String(text || '').trim();
     if (!msg) throw new Error('先写点什么');
-    if (to === await uid()) throw new Error('网易云不能给自己发私信');
-    const j = await dmPost({ type: 'text', msg, userIds: '[' + to + ']' });
-    const code = Number(j.code === undefined ? 200 : j.code);
-    if (code === -460 || code === -462) throw new Error('被网易云风控拦截（' + code + '），这条没有发出去，过一阵再试');
-    if (code === 301) throw new Error('请先登录网易云');
-    if (code !== 200) throw new Error((j.message || j.msg || '网易云没有发出去') + '（' + code + '）');
-    const no = [].concat(j.sendblacklist || [], j.blacklist || []).map((x) => String((x && x.userId) || x));
-    if (no.includes(to)) throw new Error('对方的设置不接收你的私信');
+    return dmSend(id, { type: 'text', msg });
+  },
+  /** 把一首歌或一张歌单分享给一个人，text 是附的一句话，可以空 */
+  async shareMessage(id, kind, res, text) {
+    if (!['song', 'playlist'].includes(kind) || !/^\d+$/.test(String(res))) throw new Error('这个不能用私信分享');
+    return dmSend(id, { type: kind, id: String(res), msg: String(text || '').trim() });
+  },
+  /**
+   * 发一张一起听的邀请卡片，和官方 App 里邀请好友是同一个接口，文字和头像由网易云自己填。
+   * 公开的开源客户端（Hydrogen-Music、b-music、yunting 等）都是这两个参数：房间号、对方的用户号
+   */
+  async sendCard(id, card) {
+    const room = String((card || {}).roomId || '');
+    if (!card || card.type !== 'together' || !/^[\w-]{4,80}$/.test(room)) throw new Error('这张卡片发不了');
+    const j = await dmOnce(id, 'listen/together/invite/message/send', (to) => ({ roomId: room, acceptorId: to }));
+    if (j.data === false || (j.data && j.data.result === false)) throw new Error((j.data && j.data.message) || j.message || '网易云没有发出这张卡片');
     return true;
+  },
+  /** 视频消息的播放地址；没有返回 null */
+  async messageVideo(id) {
+    const s = String(id); if (/^https:/i.test(s)) return dmUrl(s) || null;
+    const i = s.indexOf(':'); let vid = s.slice(i + 1);
+    if (s.slice(0, i) === 'mlog') { const d = (await api('mlog/video/convert/id', { mlogId: vid })).data; vid = String((dmObj(d) || {}).vid || d || ''); }
+    else if (/^\d+$/.test(vid)) return this.mvUrl(vid);
+    const u = ((await api('cloudvideo/playurl', { ids: JSON.stringify([vid]), resolution: 1080 })).urls || [])[0];
+    return (u && dmUrl(u.url)) || null;
   },
   /** 最近联系的人 */
   async messageContacts() {
     dmLogin();
-    const me = await uid(), j = await dmGet('msg/recentcontact/get', {});
+    const me = await uid(), j = await api('msg/recentcontact/get', {}, dmHas('follow', 'follows', 'users', 'recentContacts', 'list'));
     return dmList(j, 'follow', 'follows', 'users', 'recentContacts', 'list').map((x) => dmObj(x && x.user) || x).filter((x) => x && x.userId && String(x.userId) !== me).map(dmUser);
   },
 
   // ---------- 尝鲜功能（宿主 设置 → 尝鲜功能 里打开才会调） ----------
   /** 账号最近播放：手机、电脑、网页上听过的都算，新的在前 */
   async recentPlays(limit) {
-    const j = await api('/weapi/play-record/song/list', { limit: Math.max(1, Math.min(Number(limit) || 100, 300)) });
+    const j = await api('play-record/song/list', { limit: Math.max(1, Math.min(Number(limit) || 100, 300)) }, 'data');
     return ((j.data || {}).list || []).map((x) => {
       const s = x.data || x.song || {};
       if (!s.id) return null;
@@ -650,12 +998,12 @@ nk.register({
   },
   /** 副歌起止（毫秒），没有就是空数组 */
   async songChorus(id) {
-    const j = await eapi('/api/song/chorus', { ids: JSON.stringify([Number(id)]) });
+    const j = await api('song/chorus', { ids: JSON.stringify([Number(id)]) }, APP_ONLY);
     return (j.chorus || j.data || []).filter((o) => String(o.id) === String(id) && o.startTime >= 0).map((o) => ({ start: o.startTime, end: o.endTime || 0 }));
   },
   /** 动态封面：没声音的短视频，没有就是 null */
   async dynamicCover(id) {
-    const u = ((await eapi('/api/songplay/dynamic-cover', { songId: Number(id) })).data || {}).videoPlayUrl;
+    const u = ((await api('songplay/dynamic-cover', { songId: Number(id) }, APP_ONLY)).data || {}).videoPlayUrl;
     return u ? { url: u.replace(/^http:/, 'https:') } : null;
   },
   /** 把一首本机的歌传到云盘；file 是宿主给的 {handle, name, ext, mime, size, md5, title, artist, album, bitrate}，文件内容由宿主按 handle 发出，不经过脚本 */
@@ -663,8 +1011,8 @@ nk.register({
     if (!loggedIn()) throw new Error('请先登录网易云');
     const bitrate = String(file.bitrate || 999000), bucket = 'jd-musicrep-privatecloud-audio-public';
     const base = file.name.replace(/\.[^.]+$/, '');
-    const chk = await eapi('/api/cloud/upload/check', { bitrate, ext: '', length: file.size, md5: file.md5, songId: '0', version: 1 });
-    const tok = (await api('/weapi/nos/token/alloc', { bucket, ext: file.ext, filename: base.replace(/\s/g, '').replace(/\./g, '_') || 'unknown', local: false, nos_product: 3, type: 'audio', md5: file.md5 })).result || {};
+    const chk = await api('cloud/upload/check', { bitrate, ext: '', length: file.size, md5: file.md5, songId: '0', version: 1 }, APP_ONLY);
+    const tok = (await api('nos/token/alloc', { bucket, ext: file.ext, filename: base.replace(/\s/g, '').replace(/\./g, '_') || 'unknown', local: false, nos_product: 3, type: 'audio', md5: file.md5 }, 'result')).result || {};
     if (!tok.resourceId) throw new Error('没有拿到上传凭证');
     if (chk.needUpload) {
       if (!tok.objectKey || !tok.token) throw new Error('没有拿到上传凭证');
@@ -678,25 +1026,25 @@ nk.register({
       });
       if (up.status !== 200) throw new Error('文件上传失败（' + up.status + '）');
     }
-    const info = await eapi('/api/upload/cloud/info/v2', {
+    const info = await api('upload/cloud/info/v2', {
       md5: file.md5, songid: chk.songId, filename: file.name, song: file.title || base, album: file.album || '未知专辑', artist: file.artist || '未知艺术家', bitrate, resourceId: tok.resourceId,
-    });
-    await eapi('/api/cloud/pub/v2', { songid: info.songId });
+    }, APP_WRITE);
+    await api('cloud/pub/v2', { songid: info.songId }, APP_WRITE);
     // existed：网易云已经有这个文件，没有真的传
     return { id: String(info.songId || ''), existed: !chk.needUpload };
   },
 
   // ---------- MV / 电台 ----------
-  async artistMvs(id) { return ((await api('/weapi/artist/mvs', { artistId: id, limit: 30, offset: 0, total: true })).mvs || []).map(mvOf); },
-  async recMvs() { return ((await api('/weapi/personalized/mv')).result || []).map(mvOf); },
-  async topMvs() { return ((await api('/weapi/mv/toplist', { limit: 50, offset: 0, total: true, area: '' })).data || []).map(mvOf); },
+  async artistMvs(id) { return ((await api('artist/mvs', { artistId: id, limit: 30, offset: 0, total: true }, 'mvs')).mvs || []).map(mvOf); },
+  async recMvs() { return ((await api('personalized/mv', {}, 'result')).result || []).map(mvOf); },
+  async topMvs() { return ((await api('mv/toplist', { limit: 50, offset: 0, total: true, area: '' }, 'data')).data || []).map(mvOf); },
   async mvUrl(id) {
-    for (const r of [1080, 720, 480]) { const u = ((await api('/weapi/song/enhance/play/mv/url', { id, r })).data || {}).url; if (u) return u.replace(/^http:/, 'https:'); }
+    for (const r of [1080, 720, 480]) { const u = ((await api('song/enhance/play/mv/url', { id, r }, 'data')).data || {}).url; if (u) return u.replace(/^http:/, 'https:'); }
     throw new Error('拿不到 MV 地址');
   },
-  async hotRadios(offset) { return ((await api('/weapi/djradio/hot/v1', { limit: 30, offset })).djRadios || []).map(o => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), desc: o.rcmdtext || o.category || '', count: o.programCount || 0 })); },
+  async hotRadios(offset) { return ((await api('djradio/hot/v1', { limit: 30, offset }, 'djRadios')).djRadios || []).map(o => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), desc: o.rcmdtext || o.category || '', count: o.programCount || 0 })); },
   async radioPrograms(rid) {
-    return ((await api('/weapi/dj/program/byradio', { radioId: rid, limit: 100, offset: 0, asc: false })).programs || []).filter(o => o.mainSong).map(o => {
+    return ((await api('dj/program/byradio', { radioId: rid, limit: 100, offset: 0, asc: false }, 'programs')).programs || []).filter(o => o.mainSong).map(o => {
       const t = song(o.mainSong);
       return Object.assign(t, { title: o.name || t.title, cover: pic(o.coverUrl) || t.cover, artist: (o.dj && o.dj.nickname) || t.artist, duration: o.duration || o.mainSong.duration || t.duration });
     });
@@ -704,20 +1052,82 @@ nk.register({
 
   // ---------- 登录 ----------
   async loginModes() { return [{ id: 'qr', name: '网易云音乐 App 扫码' }]; },
-  async loginQr() {
-    const key = (await api('/weapi/login/qrcode/unikey', { type: 1 })).unikey; if (!key) throw new Error('获取二维码失败');
-    return { text: 'https://music.163.com/login?codekey=' + key, key, hint: '用网易云音乐 App 扫码，并在手机上确认' };
+  // 二维码从哪条接口拿的，就一直在哪条上查；key 前面记着是哪条
+  async loginQr(mode, ctx) {
+    const own = ctx && ctx.slot ? { cookie: '' } : {};
+    const { j, ch } = await call('login/qrcode/unikey', { type: 1 }, Object.assign({ ok: (x) => !!x.unikey, app: { data: { type: 3 } } }, own));
+    if (!j.unikey) throw new Error('获取二维码失败');
+    return { text: 'https://music.163.com/login?codekey=' + j.unikey, key: ch + '|' + j.unikey, hint: own.cookie === undefined ? '用网易云音乐 App 扫码，并在手机上确认' : '用会员账号的网易云音乐 App 扫码，只用来在线播放，不影响主账号' };
   },
-  async loginCheck(key) {
-    const { j, setCookie } = await raw('/weapi/login/qrcode/client/login', { key, type: 1 });
-    switch (j.code) {
+  async loginCheck(key, ctx) {
+    const slot = !!(ctx && ctx.slot), m = /^(eapi|weapi)\|(.+)$/.exec(String(key)) || [null, 'weapi', String(key)];
+    const { j, setCookie } = await send(m[1], 'login/qrcode/client/login', { key: m[2], type: 1 }, Object.assign({ app: { data: { type: 3 } } }, slot ? { cookie: '' } : {}));
+    switch (codeOf(j)) {
       case 800: return { state: 'expired' };
+      case 801: return { state: 'wait' };
       case 802: return { state: 'scanned' };
-      case 803: saveCookie(setCookie.join('; ') + ';' + (j.cookie || '')); return { state: 'done' };
-      default: return { state: 'wait' };
+      case 803: {
+        const text = setCookie.join('; ') + ';' + (j.cookie || '');
+        if (!slot) { saveCookie(text); return { state: 'done' }; }
+        const ck = authCookie(text); if (!ck) throw new Error('没有拿到登录信息，请重新扫码');
+        return { state: 'done', credential: { cookie: ck } };
+      }
+      default:
+        // 要额外验证之类：这条先歇着，刷新出来的二维码会走另一条
+        if (transport() === 'auto') restFor(m[1], 'login/qrcode/unikey', 'reply');
+        throw new Error((j.message || j.msg || '网易云没有让这次登录通过') + '（' + codeOf(j) + '）');
     }
   },
   /** 粘贴 Cookie 登录（至少要有 MUSIC_U） */
   async setCookie(text) { saveCookie(text); return { state: 'done' }; },
   async logout() { nk.store.set('cookie', null); uidCache = null; },
+
+  // ---------- 换设备时搬账号（宿主 accounts.migrate） ----------
+  exportCredentials() { return loggedIn() ? { format: 'ncm-v1', cookie: cookie() } : null; },
+  importCredentials(p) { try { saveCookie(p && p.cookie); return { ok: true }; } catch (e) { return { ok: false, message: e.message }; } },
+  async verifyCredentials() { try { return (await me()) ? { ok: true } : { ok: false, reason: 'expired' }; } catch (e) { return { ok: false, reason: 'network' }; } },
+
+  // ---------- 设置 ----------
+  // 设置 → 播放 里的几行；「正在用」按 routeNow 显示，自动时才有
+  settings: [
+    { section: 'play', key: 'transport', type: 'select', title: '接口', default: 'auto', options: LANES },
+    { section: 'play', key: 'laneApp', type: 'action', title: '正在用', button: NAMES.eapi, action: 'showLane', when: { transport: 'auto', routeNow: 'eapi' } },
+    { section: 'play', key: 'laneWeb', type: 'action', title: '正在用', button: NAMES.weapi, action: 'showLane', when: { transport: 'auto', routeNow: 'weapi' } },
+    { section: 'play', key: 'allowTrial', type: 'switch', title: '会员歌放试听片段', default: false },
+  ].concat(hasVipSlot ? [{ section: 'play', key: 'vipSession', type: 'action', title: '会员播放账号', button: '管理', action: 'openPage' }] : []),
+  /** 插件自己的设置页（插件详情 → 打开设置页） */
+  async render() {
+    const col = (...children) => ({ type: 'card', gap: 10, children });
+    const kids = [col(
+      { type: 'select', label: '接口', value: transport(), options: LANES, action: 'setTransport' },
+      { type: 'text', text: laneText(), tone: 'sub', size: 13 },
+      { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') === true, action: 'setAllowTrial' },
+      { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
+    )];
+    if (hasVipSlot) {
+      let st = 'empty'; try { st = (await nk.auth.status('vip')).state; } catch (e) { /* 当没登录 */ }
+      const buttons = [{ type: 'button', text: st === 'ready' ? '换一个账号' : '扫码登录', primary: st !== 'ready', action: 'vipSignIn' }];
+      if (st === 'ready' || st === 'relogin') buttons.push({ type: 'button', text: '移除', action: 'vipRemove' });
+      kids.push(col(
+        { type: 'text', text: '会员播放账号', weight: 700, size: 16 },
+        { type: 'text', text: { ready: '已登录', relogin: '登录已失效，要重新扫码' }[st] || '未登录', tone: st === 'relogin' ? 'bad' : 'sub', size: 13 },
+        { type: 'row', gap: 8, children: buttons },
+      ));
+    }
+    return { type: 'column', gap: 12, children: kids };
+  },
+  async onAction(action, payload) {
+    const v = (payload || {}).value;
+    switch (action) {
+      case 'setTransport': nk.store.set('transport', LANES.some((x) => x.value === v) ? v : 'auto'); noteLane(); return { refresh: true };
+      case 'setAllowTrial': nk.store.set('allowTrial', !!v); return { refresh: true };
+      case 'showLane': return { toast: laneText() };
+      case 'openPage': return { open: 'plugin:netease' };
+      case 'copyInfo': nk.ui.copy(debugInfo()); return { toast: '已复制' };
+      case 'vipSignIn': return nk.auth.open({ slot: 'vip', mode: 'qr' });
+      case 'vipRemove': return nk.auth.remove('vip');
+      default: return null;
+    }
+  },
 });
+try { noteLane(); } catch (e) { /* 只影响设置里显示正在用哪条 */ }

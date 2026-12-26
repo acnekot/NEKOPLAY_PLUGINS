@@ -167,6 +167,87 @@ const tests = {
     assert.equal(by[8].text, '不是 JSON'); assert.match(by[9].text, /网易云 App/); assert.equal(by[10].text, '[图片]');
     assert.ok(!log.some((l) => /163cn|st\.music/.test(l.path)), '不会自己去打开消息里的链接');
   },
+  async 私信_图片视频表情() {
+    const m = (id, msg) => ({ id, fromUser: you, toUser: myself, time: 1000 + id, msg: JSON.stringify(msg) });
+    const pic = 'https://p1.music.126.net/x/1.jpg';
+    const { s } = load({ ...me, '/msg/private/history': { code: 200, more: false, msgs: [
+      m(1, { type: 16, msg: '[图片]', picInfo: { picUrl: 'http://p1.music.126.net/x/1.jpg', width: 900, height: 1200 } }), m(2, { type: 16, picInfo: JSON.stringify({ picId: '109951163626295026', format: 'gif' }) }),
+      m(3, { type: 16, imageInfo: [{ url: 'https://evil.test/a.jpg' }] }), m(4, { type: 20, stickerInfo: { url: pic, w: 240, h: 240 } }),
+      m(5, { type: 9, video: { vid: 'ABC', title: '海边', coverUrl: pic, durationms: 83000, width: 1280, height: 720 } }), m(6, { type: 21, mlog: { resource: { mlogId: 'a1x', content: { }, title: '片段' } } }),
+      m(7, { type: 6, msg: '哈哈[多多笑哭][大笑][没有这个][constructor]' }), m(8, { type: 5, mv: { id: 13, name: '现场', artistName: '丙', imgurl: 'http://p1.music.126.net/m.jpg' } }),
+      m(9, { type: 3, artist: { id: 11, name: '丙', picUrl: 'http://p1.music.126.net/r.jpg' } }), m(10, { type: 8, djRadio: { id: 12, name: '夜谈', picUrl: 'http://p1.music.126.net/d.jpg' } }),
+      m(11, { type: 8, program: { id: 1, name: '第一期', coverUrl: 'http://p1.music.126.net/p.jpg', dj: { nickname: '丁' }, mainSong: song } }), m(12, { type: 99, weird: { secret: '不能出现的内容', link: 'https://x.test/abc' } }),
+    ] } });
+    const by = Object.fromEntries(plain(await s.messages('2002', 0, 30)).items.map((x) => [x.id, x]));
+    assert.deepEqual(by[1].image, { url: pic, w: 900, h: 1200, gif: false }); assert.equal(by[1].text, '');
+    assert.match(by[2].image.url, /^https:\/\/p1\.music\.126\.net\/[\w-]+==\/109951163626295026\.gif$/); assert.equal(by[2].image.gif, true);
+    assert.equal(by[3].image, undefined, '别的域名的图不要'); assert.equal(by[3].text, '[图片]'); assert.equal(by[4].sticker.w, 240);
+    assert.deepEqual(by[5].video, { id: 'video:ABC', name: '海边', cover: pic, ms: 83000, w: 1280, h: 720 }); assert.equal(by[6].video.id, 'mlog:a1x');
+    assert.deepEqual(Object.keys(by[7].emojis), ['[多多笑哭]', '[大笑]']); assert.equal(by[7].emojis['[大笑]'], 'https://s1.music.126.net/style/web2/emoji/emoji_86@2x.png');
+    assert.match(by[7].emojis['[多多笑哭]'], /\/109951163626295026\.jpg$/); assert.equal(by[7].debug, undefined, '普通文字不带排查信息');
+    assert.equal(by[8].mv.artist, '丙'); assert.equal(by[9].artist.id, '11'); assert.equal(by[10].radio.name, '夜谈'); assert.deepEqual([by[11].song.title, by[11].song.artist], ['第一期', '丁']);
+    assert.equal(by[12].debug, 'type=99 {type:number,weird:{secret:string,link:url}}', '只有类型和字段名');
+    assert.ok(!JSON.stringify(by[12]).includes('不能出现') && !JSON.stringify(by[12]).includes('x.test'));
+  },
+  async 私信_官方通知() {
+    const m = (id, msg) => ({ id, fromUser: you, toUser: myself, time: 1000 + id, msg: JSON.stringify(msg) });
+    const { s, log } = load({ ...me, '/msg/private/history': { code: 200, more: false, msgs: [
+      m(1, { type: 12, msg: '看看今年的报告', promotionUrl: { title: '年度报告', url: 'http://music.163.com/m/report?y=1', coverUrl: 'http://p1.music.126.net/n.jpg' } }),
+      m(2, { type: 12, msg: '去看看', promotionUrl: { title: '一起存歌', text: 'by 丙', url: 'orpheus://playlist/9988', coverUrl: 'http://p1.music.126.net/n.jpg' } }),
+      m(3, { type: 23, generalMsg: { title: '领礼物', subTitle: '今天截止', cover: 'https://evil.test/a.jpg', webUrl: 'https://evil.test/x', noticeMsg: '给你留了礼物' } }),
+      m(4, { type: 12, msg: '老地址', promotionUrl: { title: '歌单', url: 'https://y.music.163.com/m/playlist?id=77&userid=1' } }),
+    ] } });
+    const by = Object.fromEntries(plain(await s.messages('2002', 0, 30)).items.map((x) => [x.id, x]));
+    assert.deepEqual(by[1].link, { title: '年度报告', sub: '', cover: 'https://p1.music.126.net/n.jpg', url: 'https://music.163.com/m/report?y=1' }); assert.equal(by[1].text, '看看今年的报告');
+    assert.deepEqual([by[2].playlist.id, by[2].playlist.creator, by[2].link], ['9988', '丙', undefined]); assert.equal(by[4].playlist.id, '77');
+    assert.deepEqual([by[3].link.url, by[3].link.cover, by[3].link.sub, by[3].text], ['', '', '今天截止', '给你留了礼物'], '不是网易的地址不给');
+    assert.ok(log.every((l) => l.path.startsWith('/')), '不会自己去打开链接');
+  },
+  async 私信_官方邀请卡片() {
+    const m = (id, msg) => ({ id, fromUser: you, toUser: myself, time: 1000 + id, msg: JSON.stringify(msg) });
+    const wrap = (u) => 'orpheus://open?url1=' + encodeURIComponent(u) + '&url2=' + encodeURIComponent('https://st.music.163.com/app-upgrade/index/index.html?type=listenTogether');
+    const say = '我的耳机分你一半，和我一起听歌吧~', gen = (nativeUrl, o) => ({ title: '加入一起听', inboxBriefContent: say, cover: 'http://p1.music.126.net/u.jpg', nativeUrl, webUrl: 'https://st.music.163.com/app-upgrade/index/index.html?type=listenTogether', ...o });
+    const { s } = load({ ...me, '/msg/private/history': { code: 200, more: false, msgs: [
+      m(1, { type: 23, msg: say, bizChannel: 'listen_together_private', generalMsg: gen(wrap('orpheus://nm/play/listenTogether?roomId=room_42&inviterId=2002&showWindow=1')) }),
+      m(2, { type: 23, msg: say, generalMsg: gen('orpheus://nm/play/other') }),
+      m(3, { type: 23, msg: '来玩', generalMsg: gen(wrap('orpheus://nm/multiListenTogether/join?roomId=room_43&inviterId=2002'), { title: '加入多人一起听' }) }),
+      m(4, { type: 23, msg: '新专辑', generalMsg: { title: '灯塔', subTitle: '丙', webUrl: 'https://music.163.com/', nativeUrl: wrap('orpheus://nm/album/detail?id=5') } }),
+      m(5, { type: 16, msg: '当前版本无法显示该信息，请在应用市场下载最新版app', picInfo: { picUrl: 'http://p1.music.126.net/e.jpg', origUrl: 'http://p1.music.126.net/o.jpg', width: 240, height: 240, format: 'jpg', emojiGroupId: 4001 } }),
+      m(6, { type: 10, comment: { content: '这首真好' } }),
+    ] } });
+    const by = Object.fromEntries(plain(await s.messages('2002', 0, 30)).items.map((x) => [x.id, x]));
+    assert.deepEqual(by[1].open, { plugin: 'listen_together', action: 'join', name: '一起听', title: '加入一起听', button: '进房', value: 'https://st.music.163.com/listen-together/share/?songId=&roomId=room_42&inviterId=2002', cover: 'https://p1.music.126.net/u.jpg' });
+    assert.equal(by[1].text, say); assert.equal(by[1].debug, undefined);
+    for (const i of [2, 3]) { assert.equal(by[i].open.value, '', '认不出房间就没有进房'); assert.ok(by[i].debug); }
+    assert.equal(by[3].open.title, '加入多人一起听'); assert.deepEqual([by[4].album.id, by[4].album.artist], ['5', '丙']);
+    assert.deepEqual([by[5].sticker.url, by[5].image, by[5].text], ['https://p1.music.126.net/o.jpg', undefined, '']); assert.equal(by[6].text, '[评论] 这首真好');
+  },
+  async 私信_发邀请卡片() {
+    const P = '/listen/together/invite/message/send', sent = (l) => l.filter((x) => x.path === P);
+    const { s, log } = load({ ...me, [P]: { code: 200, data: { result: true } } });
+    await s.sendCard('2002', { type: 'together', roomId: 'room_42' });
+    assert.equal(sent(log).length, 1); assert.equal(sent(log)[0].channel, 'eapi'); assert.deepEqual([sent(log)[0].data.roomId, sent(log)[0].data.acceptorId], ['room_42', '2002']);
+    for (const a of [['2002', { type: 'x', roomId: 'room_42' }], ['2002', { type: 'together', roomId: 'a b' }], ['2002', null], ['1001', { type: 'together', roomId: 'room_42' }], ['2002,3', { type: 'together', roomId: 'room_42' }]]) await assert.rejects(s.sendCard(...a));
+    assert.equal(sent(log).length, 1);
+    for (const [reply, why] of [[{ code: -462 }, /风控/], [{ code: 400, message: '房间不存在' }, /房间不存在（400）/], [{ code: 200, data: { result: false } }, /没有发出/]]) {
+      const t = load({ ...me, [P]: reply }); await assert.rejects(t.s.sendCard('2002', { type: 'together', roomId: 'room_42' }), why);
+      assert.deepEqual([sent(t.log).length, t.log.filter((l) => l.path === '/msg/private/send').length], [1, 0], '出错只试一次，也不改发别的');
+    }
+  },
+  async 私信_分享歌和歌单() {
+    const sent = (l) => l.filter((x) => x.path === '/msg/private/send');
+    const { s, log } = load({ ...me, '/msg/private/send': { code: 200 } });
+    await s.shareMessage('2002', 'song', '123', ' 听听 '); await s.shareMessage('2002', 'playlist', '9', '');
+    assert.deepEqual(sent(log).map((l) => [l.data.type, l.data.id, l.data.msg, l.data.userIds]), [['song', '123', '听听', '[2002]'], ['playlist', '9', '', '[2002]']]);
+    for (const a of [['2002', 'album', '1'], ['2002', 'song', 'abc'], ['1001', 'song', '1'], ['2002,3', 'song', '1']]) await assert.rejects(s.shareMessage(...a));
+    assert.equal(sent(log).length, 2);
+    const t = load({ ...me, '/msg/private/send': { code: -462 } }); await assert.rejects(t.s.shareMessage('2002', 'song', '1'), /风控/); assert.equal(sent(t.log).length, 1, '出错也只发一次');
+  },
+  async 私信_视频地址() {
+    const { s } = load({ ...me, '/cloudvideo/playurl': { code: 200, urls: [{ url: 'http://vodkgeyttp8.vod.126.net/a.mp4' }] }, '/mlog/video/convert/id': { code: 200, data: { vid: 'V9' } } });
+    assert.equal(await s.messageVideo('video:ABC'), 'https://vodkgeyttp8.vod.126.net/a.mp4'); assert.equal(await s.messageVideo('mlog:a1x'), 'https://vodkgeyttp8.vod.126.net/a.mp4');
+    assert.equal(await s.messageVideo('https://evil.test/a.mp4'), null); assert.equal(await load({ ...me, '/cloudvideo/playurl': { code: 200, urls: [] } }).s.messageVideo('video:ABC'), null);
+  },
   async 私信_发送() {
     const { s, log } = load({ ...me, '/msg/private/send': { code: 200, newMsgs: [], sendblacklist: [] } });
     await s.sendMessage('2002', ' 你好 ');
@@ -186,4 +267,6 @@ const tests = {
     assert.deepEqual(plain(await load({ ...me, '/msg/recentcontact/get': { code: 200 } }).s.messageContacts()), []);
   },
 };
-for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { await fn(); console.log('ok', plugin, name); }
+// Beta 停更了，后来加的只在正式版里
+const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址'];
+for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { if (plugin !== 'netease.js' && ONLY_NEW.includes(name)) continue; await fn(); console.log('ok', plugin, name); }

@@ -29,6 +29,7 @@ jobs:
           node smoke-test.mjs
           node listen-together-test.mjs
           node netease-test.mjs
+          node netease-route-test.mjs
           python3 gen-index.py
           git diff --exit-code index.json
 
