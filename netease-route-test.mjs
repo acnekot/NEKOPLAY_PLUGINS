@@ -79,13 +79,14 @@ const SERVER = {
   'v1/play/record': ok({ weekData: [{ song, playCount: 3 }], allData: [{ song, playCount: 9 }] }), 'point/dailyTask': ok({ point: 3 }), 'feedback/weblog': ok(), 'v1/cloud/get': ok({ data: [{ simpleSong: song }], hasMore: false }), 'play-record/song/list': ok({ data: { list: [{ data: song, playTime: 1 }] } }),
   'artist/mvs': ok({ mvs: [{ id: 8, name: 'MV' }] }), 'personalized/mv': ok({ result: [{ id: 8, name: 'MV' }] }), 'mv/toplist': ok({ data: [{ id: 8, name: 'MV' }] }), 'song/enhance/play/mv/url': ok({ data: { url: 'http://v/x.mp4' } }),
   'djradio/hot/v1': ok({ djRadios: [{ id: 3, name: '台' }] }), 'dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'msg/private/users': ok({ msgs: [] }), 'msg/private/history': ok({ msgs: [] }), 'msg/recentcontact/get': ok({ data: { follow: [] } }),
+  'cloudvideo/playurl': ok({ urls: [{ url: 'http://v.126.net/x.mp4' }] }),
 };
 /** 读数据的功能，自动时都先走客户端接口 */
 const READS = {
   search: ['歌', 'track', 1], suggest: ['歌'], hotSearch: [], details: [['5']], track: ['5'], stream: ['5', 3], lyric: ['5'], playlist: ['9'], playlistSubscribed: ['9'], album: ['7'], artist: ['6'], artistAlbums: ['6', 0, 30], user: ['1001'],
   userFollows: ['1001', 0, 30], userFans: ['1001', 0, 30], userPlaylists: ['1001'], daily: [], fm: ['FAMILIAR'], toplists: [], recPlaylists: [], categories: [], square: ['全部', 0], newAlbums: ['ZH', 0], newSongs: [7], historyDates: [], dailyStyles: [], dailyStyleSongs: [],
   heartbeat: ['5', '9'], historySongs: ['2026-12-26'], simiSongs: ['5'], simiArtists: ['6'], songWiki: ['5'], simiPlaylists: ['5'], comments: ['5', true, 0, 0], commentFloor: ['5', 1, -1], account: [], profileInfo: [], vipInfo: [], myPlaylists: [], playlistInfo: ['9'],
-  subAlbums: [], subArtists: [], playRecord: ['1001', true], cloud: [], recentPlays: [100], messageThreads: [0, 30], messages: ['2002', 0, 30], messageContacts: [], artistMvs: ['6'], recMvs: [], topMvs: [], mvUrl: ['8'], hotRadios: [0], radioPrograms: ['3'],
+  subAlbums: [], subArtists: [], playRecord: ['1001', true], cloud: [], recentPlays: [100], messageThreads: [0, 30], messages: ['2002', 0, 30], messageContacts: [], messageVideo: ['video:ABC'], artistMvs: ['6'], recMvs: [], topMvs: [], mvUrl: ['8'], hotRadios: [0], radioPrograms: ['3'],
 };
 /** 改数据的功能：[参数, 自动时第一次走哪条] */
 const WRITES = {
@@ -107,7 +108,7 @@ const tests = {
       assert.ok(!(ra && ra.error), fn + ' ' + JSON.stringify(ra)); assert.deepEqual(ra, rb, fn); assert.deepEqual(ra, rc, fn + ' 客户端断了悄悄换');
     }
     const missing = Object.keys(load().s).filter((k) => typeof load().s[k] === 'function' && !(k in READS) && !(k in WRITES));
-    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendMessage', 'setCookie', 'songChorus', 'verifyCredentials'], '新加的功能要放进上面两张表里');
+    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendMessage', 'setCookie', 'shareMessage', 'songChorus', 'verifyCredentials'], '新加的功能要放进上面两张表里');
   },
   async '每个改数据的功能：只发一次，没成也不换接口重发，下一次点才走另一条'() {
     for (const [fn, [args, first, path]] of Object.entries(WRITES)) {

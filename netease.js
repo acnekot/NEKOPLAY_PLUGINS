@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.0.0
+// @version 2.1.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -393,6 +393,8 @@ const dmNamed = (o, key) => { const x = dmObj(o && o[key]); return x && x.id && 
 /** 一起听的邀请：消息里（文字、卡片的链接）同时有房间号和邀请人号，或者写着一起听又带短链接。短链接不去打开，用户点了进房才解析 */
 function dmInvite(m) {
   let s = JSON.stringify(m).replace(/\\+/g, '');
+  // 多人一起听是另一套房间，进不去
+  if (/multi_?(listen|share)|多人一起听/i.test(s)) return '';
   for (let i = 0; i < 3; i++) {
     const r = /room_?id["']?[=:]\s*["']?([\w-]{4,})/i.exec(s), u = /inviter_?(?:id|uid)["']?[=:]\s*["']?(\d{3,})/i.exec(s);
     if (r && u) return 'https://st.music.163.com/listen-together/share/?songId=&roomId=' + r[1] + '&inviterId=' + u[1];
@@ -401,25 +403,135 @@ function dmInvite(m) {
   }
   return /一起听/.test(s) ? (/https?:\/\/163cn\.tv\/\w+/i.exec(s) || [''])[0] : '';
 }
-/** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, song?, playlist?, album?, open? } */
+// 官方表情「[大笑]」这类：名字 → 图。对照表来自开源项目 dsh-netease-music 1.3.0（MIT，Copyright dylanzbot）的 src/client/utils/emoji.ts，图从网易云自己的图床加载，不随插件分发。
+// 前一张是经典表情（编号），后一张是「多多」「西西」系列（图片 id）；表里没有的保留文字
+const EMO_ID = "18:186 大笑:86 可爱:85 憨笑:359 色:95 亲亲:363 惊恐:96 流泪:356 亲:362 呆:352 哀伤:342 呲牙:343 吐舌:348 撇嘴:353 怒:361 奸笑:341 汗:97 痛苦:346 惶恐:354 生病:350 口罩:351 大哭:357 晕:355 发怒:115 开心:360 鬼脸:94 皱眉:87 流感:358 爱心:33 心碎:34 钟情:303 星星:309 生气:314 便便:89 强:13 弱:372 拜:14 牵手:379 跳舞:380 禁止:374 这边:262 爱意:106 示爱:376 嘴唇:367 狗:81 猫:78 猪:100 兔子:459 小鸡:450 公鸡:461 幽灵:116 圣诞:411 外星:101 钻石:52 礼物:107 男孩:0 女孩:1 蛋糕:337 圈:312 叉:313";
+const EMO_PIC = "多多大笑:109951163626285326 多多耍酷:109951163626286808 多多比耶:109951163626291112 多多大哭:109951163626288209 多多瞌睡:109951163626285332 多多难过:109951163626282475 多多笑哭:109951163626295026 多多可怜:109951163626289680 多多无语:109951163626291589 多多捂脸:109951163626287335 多多亲吻:109951163626285824 多多调皮:109951163626288207 西西心动:109951163626284860 西西发怒:109951163626291586 西西惊讶:109951163626290613 西西奸笑:109951163626285329 西西晕了:109951163626294527 西西机智:109951163626295022 西西惊吓:109951163626292571 西西流汗:109951163626281959 西西呕吐:109951163626287760 西西再见:109951163626290116 西西疑问:109951163626285827";
+const dmTable = (s) => { const o = {}; s.split(' ').forEach((x) => { const i = x.lastIndexOf(':'); o[x.slice(0, i)] = x.slice(i + 1); }); return o; };
+const EMO_IDS = dmTable(EMO_ID), EMO_PICS = dmTable(EMO_PIC);
+/** 图片 id → 网易云图床地址（公开的算法：id 和固定串异或后取 MD5） */
+function dmPicUrl(id, ext) {
+  const key = '3go8&$8*3*3h0k(2)2', s = String(id);
+  let x = ''; for (let i = 0; i < s.length; i++) x += String.fromCharCode(s.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+  const hex = nk.md5(x), T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = ''; for (let i = 0; i < 32; i += 6) { const h = hex.slice(i, i + 6), n = parseInt((h + '000000').slice(0, 6), 16); for (let k = 0; k < 4; k++) out += k * 3 < h.length * 2 ? T[(n >> (18 - 6 * k)) & 63] : '='; }
+  return 'https://p1.music.126.net/' + out + '/' + s + '.' + (ext || 'jpg');
+}
+/** 文字里认得出的表情：{ '[大笑]': 图片地址 } */
+function dmEmojis(text) {
+  const o = {}; let any = false;
+  (String(text).match(/\[[^\[\]\s]{1,12}\]/g) || []).forEach((t) => {
+    const n = t.slice(1, -1), u = Object.prototype.hasOwnProperty.call(EMO_PICS, n) ? dmPicUrl(EMO_PICS[n]) : Object.prototype.hasOwnProperty.call(EMO_IDS, n) ? 'https://s1.music.126.net/style/web2/emoji/emoji_' + EMO_IDS[n] + '@2x.png' : '';
+    if (u) { o[t] = u; any = true; }
+  });
+  return any ? o : null;
+}
+const DM_HOST = /^https:\/\/([\w-]+\.)*(126\.net|127\.net|163\.com|netease\.com|netease\.im)([/:?#]|$)/i;
+/** 只要网易自己域名的地址，http 换成 https；别的一律当没有 */
+const dmUrl = (u) => { const s = String(u || '').trim().replace(/^http:/i, 'https:'); return DM_HOST.test(s) ? s : ''; };
+const dmStr = (o, ...keys) => { for (const k of keys) if (o && (typeof o[k] === 'string' && o[k].trim() || typeof o[k] === 'number')) return String(o[k]).trim(); return ''; };
+const dmNum = (o, ...keys) => { for (const k of keys) { const n = Number(o && o[k]); if (n > 0) return n; } return 0; };
+/** 消息最外层里名字对得上 [re] 的那一项：对象、数组里的第一个、一段 JSON，或者直接就是个地址 */
+function dmPart(m, re) {
+  for (const k of Object.keys(m)) {
+    if (!re.test(k) || !m[k]) continue;
+    let v = m[k]; if (Array.isArray(v)) v = v[0];
+    const o = dmObj(v); if (o) return Array.isArray(o) ? dmObj(o[0]) : o;
+    if (typeof v === 'string' && /^https?:/i.test(v)) return { url: v };
+  }
+  return null;
+}
+/** 图片：{ url, w, h, gif }；没有地址但有图片 id 时自己拼。没拿到地址返回 null */
+function dmImage(o) {
+  if (!o) return null;
+  const type = dmStr(o, 'format', 'type', 'ext', 'suffix').toLowerCase();
+  let url = ''; for (const k of ['origUrl', 'originUrl', 'orgUrl', 'picUrl', 'imageUrl', 'imgUrl', 'url', 'src', 'thumbUrl', 'thumbnailUrl', 'smallUrl', 'coverUrl', 'webp']) if (!url) url = dmUrl(o[k]);
+  const id = dmStr(o, 'picId', 'picIdStr', 'imgId', 'imageId', 'nosId', 'docId', 'id');
+  const gif = type.includes('gif') || /\.gif([?#]|$)/i.test(url);
+  if (!url && /^\d{8,}$/.test(id)) url = dmPicUrl(id, gif ? 'gif' : 'jpg');
+  return url ? { url, w: dmNum(o, 'width', 'w', 'picWidth', 'imgWidth'), h: dmNum(o, 'height', 'h', 'picHeight', 'imgHeight'), gif } : null;
+}
+/** 视频：{ id, name, cover, ms, w, h }；id 交给 messageVideo 换播放地址，消息里直接带地址时就是地址 */
+function dmVideo(m) {
+  const log = dmPart(m, /mlog/i), o = log || dmPart(m, /^(video|videoinfo|shortvideo|vod)/i); if (!o) return null;
+  const d = dmObj(o.resource) || dmObj(o.mlogBaseData) || dmObj(o.video) || o, id = dmStr(d, 'vid', 'videoId', 'mlogId', 'id') || dmStr(o, 'vid', 'videoId', 'mlogId', 'id');
+  let url = ''; for (const k of ['playUrl', 'videoUrl', 'url']) if (!url && /\.(mp4|m3u8|mov)([?#]|$)/i.test(String(d[k] || ''))) url = dmUrl(d[k]);
+  if (!id && !url) return null;
+  return { id: url || (log ? 'mlog:' : 'video:') + id, name: dmStr(d, 'title', 'name', 'text', 'content'), cover: dmUrl(dmStr(d, 'coverUrl', 'cover', 'imgurl', 'picUrl', 'firstFrameUrl')), ms: dmNum(d, 'durationms', 'duration', 'playTime'), w: dmNum(d, 'width', 'w'), h: dmNum(d, 'height', 'h') };
+}
+/** 链接指向应用里就有的东西（orpheus:// 或网页地址，可能一层套一层地编码着）：{ kind, id } */
+function dmTarget(u) {
+  let s = String(u || '');
+  for (let i = 0; i < 4; i++) {
+    const r = /(?:orpheus:\/\/(?:nm\/)?|music\.163\.com\/(?:#\/|m\/|#\/m\/)?)(playlist|song|album|artist|mv|djradio|radio)(?:\/detail)?(?:\/|\?(?:[^#]*&)?id=)(\d+)/i.exec(s);
+    if (r) return { kind: r[1].toLowerCase(), id: r[2] };
+    if (!/%[0-9a-f]{2}/i.test(s)) break;
+    s = s.replace(/%([0-7][0-9a-f])/gi, (x, h) => String.fromCharCode(parseInt(h, 16)));
+  }
+  return null;
+}
+/** 上面一段字、下面一张小卡片的那种消息（共享歌单通知、活动）：{ link } 或能在应用里打开的 { playlist } 等 */
+function dmNotice(m) {
+  const o = dmPart(m, /^(promotionurl|generalmsg|link|linkinfo|card|activity|notice(info|msg)?)$/i); if (!o) return null;
+  const title = dmStr(o, 'title', 'name', 'linkTitle', 'text'), cover = dmUrl(dmStr(o, 'coverUrl', 'cover', 'picUrl', 'imgUrl', 'imageUrl', 'icon'));
+  const sub = [dmStr(o, 'subTitle', 'subtitle', 'desc', 'text')].filter((x) => x !== title)[0] || '';
+  const at = ['nativeUrl', 'url', 'webUrl', 'linkUrl', 'targetUrl', 'jumpUrl', 'actionUrl'].map((k) => String(o[k] || ''));
+  if (!title && !cover) return null;
+  const to = at.map(dmTarget).find(Boolean), id = to && to.id, c = { id, name: title, cover };
+  if (to && to.kind === 'playlist') return { playlist: { id, name: title, cover, count: 0, creator: sub.replace(/^by\s+/i, '') } };
+  if (to && to.kind === 'album') return { album: { id, name: title, cover, count: 0, artist: sub } };
+  if (to && to.kind === 'artist') return { artist: c };
+  if (to && to.kind === 'mv') return { mv: Object.assign(c, { artist: sub }) };
+  if (to && /radio/.test(to.kind)) return { radio: Object.assign(c, { desc: sub }) };
+  return { link: { title: title || '打开链接', sub, cover, url: at.map(dmUrl).find((x) => /^https:\/\/([\w-]+\.)*(163|netease)\.com/i.test(x)) || '' } };
+}
+/** 只有类型和字段名、值的种类，没有内容、名字和地址：显示得不对时用户可以复制出来 */
+function dmShape(m) {
+  const kind = (v, d) => (v == null ? 'null' : Array.isArray(v) ? '[' + (v.length ? kind(v[0], d + 1) : '') + ']' : typeof v === 'object' ? (d > 2 ? '{…}' : '{' + Object.keys(v).slice(0, 40).filter((k) => /^\w{1,40}$/.test(k)).map((k) => k + ':' + kind(v[k], d + 1)).join(',') + '}')
+    : typeof v === 'string' ? (/^https?:/i.test(v) ? 'url' : /^orpheus:/i.test(v) ? 'orpheus' : /^\s*[{[]/.test(v) && dmObj(v) ? 'json' + kind(dmObj(v), d + 1) : v ? 'string' : '""') : typeof v);
+  return ('type=' + (/^\d+$/.test(String(m.type)) ? m.type : typeof m.type) + ' ' + kind(m, 0)).slice(0, 1500);
+}
+/** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, emojis?, debug?, 加上 song / playlist / album / artist / radio / mv / video / image / sticker / link / open 里的一样 } */
 function dmBody(raw) {
-  const m = dmObj(raw) || { msg: raw == null ? '' : String(raw) };
-  const promo = dmObj(m.promotionUrl) || {}, gen = dmObj(m.generalMsg) || {};
-  const say = [m.msg, promo.title, promo.text, gen.title, gen.subTitle, gen.inboxBriefContent, gen.noticeMsg].filter((x) => typeof x === 'string' && x.trim());
-  const out = { text: typeof m.msg === 'string' && m.msg.trim() ? m.msg : Array.from(new Set(say)).join('\n') };
-  const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), to = dmInvite(m);
-  if (to) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: '一起听邀请', button: '进房', value: to };
+  const m = dmObj(raw) || { type: 6, msg: raw == null ? '' : String(raw) };
+  const gen = dmObj(m.generalMsg) || {}, out = { text: dmStr(m, 'msg', 'text', 'content') || dmStr(gen, 'inboxBriefContent', 'noticeMsg') };
+  const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), ar = dmNamed(m, 'artist'), mv = dmNamed(m, 'mv') || dmNamed(m, 'mvInfo');
+  const pro = dmObj(m.program) || dmObj(m.djProgram) || dmObj(m.dj), dj = dmNamed(m, 'djRadio') || dmNamed(m, 'radio') || dmNamed(m, 'djradio') || dmNamed(m, 'dj'), to = dmInvite(m);
+  // 官方的邀请卡片：type 23，上面一句话，下面头像加「加入一起听」。认不出房间号的也画成卡片，只是没有进房
+  const card = Number(m.type) === 23 && /一起听/.test(dmStr(gen, 'title', 'noticeMsg')) || m.bizChannel === 'listen_together_private';
+  if (to || card) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: dmStr(gen, 'title') || '一起听邀请', button: '进房', value: to, cover: dmUrl(gen.cover) };
   else if (s) out.song = song(s);
   else if (p) out.playlist = plOf(p);
   else if (a) out.album = albumOf(a);
-  else if (!out.text) out.text = m.picInfo || m.picUrl ? '[图片]' : '[这条要到网易云 App 里看]';
+  else if (ar) { const x = artistOf(ar); out.artist = { id: x.id, name: x.name, cover: x.cover }; }
+  else if (pro && pro.mainSong && pro.mainSong.id) { const x = song(pro.mainSong); out.song = Object.assign(x, { title: pro.name || x.title, cover: pic(pro.coverUrl) || x.cover, artist: (dmObj(pro.dj) || {}).nickname || x.artist }); }
+  else if (dj) out.radio = { id: String(dj.id), name: dj.name, cover: pic(dj.picUrl), desc: dmStr(dj, 'rcmdtext', 'desc', 'category') };
+  else if (mv) { const x = mvOf(mv); out.mv = { id: x.id, name: x.name, cover: x.cover, artist: x.artist }; }
+  else {
+    const v = dmVideo(m), st = !v && dmImage(dmPart(m, /sticker|emoji|emoticon|emotion|expression/i)), im = !v && !st && dmImage(dmPart(m, /^(pic|img|image|photo)/i));
+    // 收藏的大表情也放在 picInfo 里，多一个表情包的号
+    const pack = im && dmNum(dmPart(m, /^pic/i), 'emojiGroupId');
+    if (v) out.video = v; else if (st) out.sticker = st; else if (im) out[pack ? 'sticker' : 'image'] = im; else Object.assign(out, dmNotice(m) || {});
+    // 官方自己会在 msg 里再写一遍「[图片]」
+    if ((im || st) && /^\[.{1,12}\]$/.test(out.text)) out.text = '';
+  }
+  const known = Object.keys(out).length > 1;
+  // 给旧版 App 看的提示，不是对方写的
+  if (/当前版本.{0,6}(无法|不支持)/.test(out.text)) out.text = '';
+  const said = dmObj(m.comment);
+  if (!known && !out.text && said) out.text = '[评论] ' + dmStr(said, 'content');
+  // 光有文字的普通消息（type 6）不用带
+  if (!to && !(Number(m.type) === 6 && !known && out.text)) out.debug = dmShape(m);
+  if (!known && !out.text) out.text = dmPart(m, /^(pic|img|image|photo)/i) ? '[图片]' : '[这条要到网易云 App 里看]';
+  const e = dmEmojis(out.text); if (e) out.emojis = e;
   return out;
 }
 /** 会话列表里的一行字 */
 function dmBrief(raw) {
   const b = dmBody(raw);
   if (b.open) return '[' + b.open.title + ']';
-  const card = b.song ? '[单曲] ' + b.song.title : b.playlist ? '[歌单] ' + b.playlist.name : b.album ? '[专辑] ' + b.album.name : '';
+  const n = (tag, x, k) => (x ? '[' + tag + ']' + (x[k || 'name'] ? ' ' + x[k || 'name'] : '') : '');
+  const card = n('单曲', b.song, 'title') || n('歌单', b.playlist) || n('专辑', b.album) || n('歌手', b.artist) || n('电台', b.radio) || n('MV', b.mv) || n('视频', b.video) || n('图片', b.image) || n('表情', b.sticker) || (b.text ? '' : b.link ? b.link.title : '');
   return [card, b.text].filter(Boolean).join(' ').slice(0, 120);
 }
 const dmUser = (u) => { const b = userBrief(u); return { uid: b.uid, name: b.name, avatar: b.avatar }; };
@@ -427,6 +539,21 @@ const dmList = (j, ...keys) => { const d = dmObj(j.data) || {}; for (const k of 
 const dmHas = (...keys) => ({ ok: (j) => { const d = dmObj(j.data) || {}; return Array.isArray(j.data) || keys.some((k) => Array.isArray(j[k]) || Array.isArray(d[k])); } });
 const dmMore = (j) => !!(j.more !== undefined ? j.more : (dmObj(j.data) || {}).more);
 function dmLogin() { if (!loggedIn()) throw new Error('请先登录网易云'); }
+/** 给一个人发一条，只走客户端接口、只发一次：出错就抛，不换通道、不重发 */
+async function dmOnce(id, rel, data) {
+  dmLogin();
+  const to = String(id);
+  if (!/^\d+$/.test(to)) throw new Error('没有认出收信人');
+  if (to === await uid()) throw new Error('网易云不能给自己发私信');
+  const { j } = await call(rel, data(to), APP_WRITE).catch((e) => { throw e.why === 'risk' ? new Error(e.message + '。这条没有发出去') : e; });
+  const code = codeOf(j);
+  if (code === 301) throw new Error('请先登录网易云');
+  if (code !== 200) throw new Error((j.message || j.msg || '网易云没有发出去') + '（' + code + '）');
+  const no = [].concat(j.sendblacklist || [], j.blacklist || []).map((x) => String((x && x.userId) || x));
+  if (no.includes(to)) throw new Error('对方的设置不接收你的私信');
+  return j;
+}
+const dmSend = async (id, data) => { await dmOnce(id, 'msg/private/send', (to) => Object.assign({}, data, { userIds: '[' + to + ']' })); return true; };
 
 // ---------- 设置页用到的 ----------
 const LANES = [{ value: 'auto', label: '自动' }, { value: 'eapi', label: NAMES.eapi }, { value: 'weapi', label: NAMES.weapi }];
@@ -472,6 +599,8 @@ nk.register({
     { hosts: ['126.net', '163.com'], headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },
       image: { contains: '/obj/', query: 'imageView=1&thumbnail={s}x{s}&type=webp', sizes: [160, 256, 512, 768], keepHttp: true } },
     { hosts: ['music.126.net'], image: { query: 'param={s}y{s}', sizes: [160, 256, 512, 768], keepHttp: true } },
+    // 私信里的图片、视频可能放在这几个网易自己的存储域名上
+    { hosts: ['127.net', 'netease.com', 'netease.im'], headers: { Referer: 'https://music.163.com/' } },
   ],
   // ---------- 搜索 ----------
   async search(q, type, page) {
@@ -820,20 +949,34 @@ nk.register({
   },
   /** 给一个人发一条文字 */
   async sendMessage(id, text) {
-    dmLogin();
-    const to = String(id), msg = String(text || '').trim();
-    if (!/^\d+$/.test(to)) throw new Error('没有认出收信人');
+    const msg = String(text || '').trim();
     if (!msg) throw new Error('先写点什么');
-    if (to === await uid()) throw new Error('网易云不能给自己发私信');
-    // 只有客户端接口能发，失败不重发
-    const { j } = await call('msg/private/send', { type: 'text', msg, userIds: '[' + to + ']' }, APP_WRITE)
-      .catch((e) => { throw e.why === 'risk' ? new Error(e.message + '。这条没有发出去') : e; });
-    const code = codeOf(j);
-    if (code === 301) throw new Error('请先登录网易云');
-    if (code !== 200) throw new Error((j.message || j.msg || '网易云没有发出去') + '（' + code + '）');
-    const no = [].concat(j.sendblacklist || [], j.blacklist || []).map((x) => String((x && x.userId) || x));
-    if (no.includes(to)) throw new Error('对方的设置不接收你的私信');
+    return dmSend(id, { type: 'text', msg });
+  },
+  /** 把一首歌或一张歌单分享给一个人，text 是附的一句话，可以空 */
+  async shareMessage(id, kind, res, text) {
+    if (!['song', 'playlist'].includes(kind) || !/^\d+$/.test(String(res))) throw new Error('这个不能用私信分享');
+    return dmSend(id, { type: kind, id: String(res), msg: String(text || '').trim() });
+  },
+  /**
+   * 发一张一起听的邀请卡片，和官方 App 里邀请好友是同一个接口，文字和头像由网易云自己填。
+   * 公开的开源客户端（Hydrogen-Music、b-music、yunting 等）都是这两个参数：房间号、对方的用户号
+   */
+  async sendCard(id, card) {
+    const room = String((card || {}).roomId || '');
+    if (!card || card.type !== 'together' || !/^[\w-]{4,80}$/.test(room)) throw new Error('这张卡片发不了');
+    const j = await dmOnce(id, 'listen/together/invite/message/send', (to) => ({ roomId: room, acceptorId: to }));
+    if (j.data === false || (j.data && j.data.result === false)) throw new Error((j.data && j.data.message) || j.message || '网易云没有发出这张卡片');
     return true;
+  },
+  /** 视频消息的播放地址；没有返回 null */
+  async messageVideo(id) {
+    const s = String(id); if (/^https:/i.test(s)) return dmUrl(s) || null;
+    const i = s.indexOf(':'); let vid = s.slice(i + 1);
+    if (s.slice(0, i) === 'mlog') { const d = (await api('mlog/video/convert/id', { mlogId: vid })).data; vid = String((dmObj(d) || {}).vid || d || ''); }
+    else if (/^\d+$/.test(vid)) return this.mvUrl(vid);
+    const u = ((await api('cloudvideo/playurl', { ids: JSON.stringify([vid]), resolution: 1080 })).urls || [])[0];
+    return (u && dmUrl(u.url)) || null;
   },
   /** 最近联系的人 */
   async messageContacts() {
