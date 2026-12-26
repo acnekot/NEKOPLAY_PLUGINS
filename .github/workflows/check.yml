@@ -4,15 +4,25 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  # 本体改了插件接口时，这边不会自动重跑：每天定时检查一次
+  schedule:
+    - cron: '17 3 * * *'
+  # 本体发版或改接口后可以用 repository_dispatch（event_type: host-changed）主动触发
+  repository_dispatch:
+    types: [host-changed]
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
       - name: JS syntax, sandbox smoke test & index.json check
         run: |
           for f in *.js; do node --check "$f" || exit 1; done
@@ -24,10 +34,16 @@ jobs:
   real-runtime:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with: { repository: acnekot/NEKOPLAY, path: _host }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Overlay limits in smoke-test.mjs match the host
+        env: { NEKOPLAY_DIR: _host }
+        run: node check-host-sync.mjs
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 21, cache: gradle, cache-dependency-path: '_host/**/*.gradle*' }
       - name: Load every plugin into the real host runtime
         working-directory: _host/desktop
