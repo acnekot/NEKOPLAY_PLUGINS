@@ -6,7 +6,7 @@
 // @version 0.1.0
 // @api 4
 // @minHost 0.8.0
-// @requires bus, player.execute, player.snapshot, events.on
+// @requires bus, player.execute, player.snapshot, events.on, settings.labs, entries.when
 // @permissions storage, player.control
 // @labs true
 // @author NEKOPLAY
