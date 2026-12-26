@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 1.8.0
+// @version 1.9.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -14,6 +14,7 @@
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
+// @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @screenshots screenshots/netease-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
@@ -139,7 +140,96 @@ function saveCookie(text) {
 }
 const weblog = (action, json) => api('/weapi/feedback/weblog', { logs: JSON.stringify([{ action, json }]) });
 
+// ---------- 一起听 ----------
+// 只替「一起听」插件转发下面这张表里的接口：对方给参数，这里负责登录和加密，只把接口返回的房间数据交回去，Cookie 不出这个插件。
+// 路径和参数照开源项目 NeteaseCloudMusicApi 4.34.1（MIT）的 module/listentogether_*.js；除 status 外它都走客户端加密（eapi）
+const TOGETHER_PEER = 'listen_together';
+const LT = '/api/listen/together/';
+const PC_UA = 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117';
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function b64ToHex(b64) {
+  let out = '', buf = 0, bits = 0;
+  for (const ch of b64) {
+    const v = B64.indexOf(ch); if (v < 0) continue;
+    buf = ((buf << 6) | v) & 0xffff; bits += 6;
+    if (bits >= 8) { bits -= 8; out += ((buf >> bits) & 0xff).toString(16).padStart(2, '0'); }
+  }
+  return out.toUpperCase();
+}
+function deviceId() {
+  let d = nk.store.get('ltDevice');
+  if (!d) { d = ''; while (d.length < 32) d += Math.floor(Math.random() * 16).toString(16); d = d.toUpperCase(); nk.store.set('ltDevice', d); }
+  return d;
+}
+const cookieOf = (name) => (new RegExp('(?:^|;\\s*)' + name + '=([^;\\s]+)').exec(cookie()) || [])[1] || '';
+async function eapi(path, data) {
+  const head = {
+    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit', deviceId: deviceId(), os: 'pc', appver: '3.1.17.204416', versioncode: '140', mobilename: '',
+    buildver: String(Math.floor(Date.now() / 1000)), resolution: '1920x1080', __csrf: csrf(), channel: 'netease',
+    requestId: Date.now() + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'), MUSIC_U: cookieOf('MUSIC_U'),
+  };
+  const text = JSON.stringify(Object.assign({}, data, { e_r: false, header: head }));
+  const sum = nk.md5('nobody' + path + 'use' + text + 'md5forencrypt');
+  const params = b64ToHex(nk.aes({ data: [path, text, sum].join('-36cd479b6b5-'), key: 'e82ckenh8dichen8', mode: 'ecb' }));
+  return nk.http({
+    url: 'https://interfacepc.music.163.com/eapi/' + path.slice(5), form: { params },
+    headers: { 'User-Agent': PC_UA, Cookie: Object.keys(head).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(head[k])).join('; ') },
+  });
+}
+const TOGETHER = {
+  status: () => ['status/get', {}, true],
+  create: () => ['room/create', { refer: 'songplay_more' }],
+  check: (d) => ['room/check', { roomId: d.roomId }],
+  end: (d) => ['end/v2', { roomId: d.roomId }],
+  heartbeat: (d) => ['heartbeat', { roomId: d.roomId, songId: d.songId, playStatus: d.playStatus, progress: d.progress }],
+  accept: (d) => ['play/invitation/accept', { refer: 'inbox_invite', roomId: d.roomId, inviterId: d.inviterId }],
+  pull: (d) => ['sync/playlist/get', { roomId: d.roomId }],
+  command: (d) => ['play/command/report', { roomId: d.roomId, commandInfo: JSON.stringify({
+    commandType: d.commandType, progress: d.progress || 0, playStatus: d.playStatus, formerSongId: d.formerSongId || '-1', targetSongId: d.targetSongId, clientSeq: d.clientSeq }) }],
+  list: (d) => ['sync/list/command/report', { roomId: d.roomId, playlistParam: JSON.stringify({
+    commandType: 'REPLACE', version: [{ userId: d.userId, version: d.version }], anchorSongId: '', anchorPosition: -1, randomList: d.ids, displayList: d.ids }) }],
+};
+/** 转发一个接口：{ ok, code, message, data, now }，now 是响应头里的服务器时间（毫秒，用来推算对方放到哪；拿不到是 0） */
+async function together(op, d) {
+  if (!loggedIn()) return { ok: false, code: 301, message: '请先登录网易云音乐', data: null, now: 0 };
+  const [path, body, web] = TOGETHER[op](d || {});
+  let j, now = 0;
+  if (web) j = (await raw('/weapi/' + LT.slice(5) + path, body)).j;
+  else {
+    const r = await eapi(LT + path, body);
+    if (r.status !== 200) throw new Error('网易云服务返回 ' + r.status);
+    try { j = r.json(); } catch (e) { throw new Error('网易云返回的不是 JSON（可能被风控）'); }
+    const t = Date.parse(r.header('date') || ''); if (t > 0) now = t;
+  }
+  const code = Number(j.code === undefined ? 200 : j.code);
+  const risk = code === -460 || code === -462;
+  return { ok: code === 200, code, message: risk ? '被网易云风控拦截，过一阵再试' : String(j.message || j.msg || ''), data: j.data === undefined ? null : j.data, now };
+}
+/** 分享出来的短链接只看它跳到哪，不打开页面；只认网易自己的域名 */
+async function resolveShare(url) {
+  let u = String(url || '').replace(/^http:/i, 'https:');
+  for (let i = 0; i < 4; i++) {
+    if (!/^https:\/\/(?:[\w-]+\.)*(?:163cn\.tv|music\.163\.com)(?:[/?#]|$)/i.test(u) || /[?&#]roomId=/i.test(u)) break;
+    const r = await nk.http({ url: u, redirect: false, headers: { 'User-Agent': UA } });
+    const loc = r.header('location'); if (!loc) break;
+    u = /^https?:/i.test(loc) ? loc.replace(/^http:/i, 'https:') : u.replace(/^(https:\/\/[^/?#]+).*$/i, '$1') + loc;
+  }
+  return u;
+}
+
 nk.register({
+  // 「一起听」插件发来的请求（宿主 bus）：别的插件一律不理
+  async onPluginMessage({ from, topic, data }) {
+    if (from !== TOGETHER_PEER) return null;
+    const d = data || {};
+    if (Object.prototype.hasOwnProperty.call(TOGETHER, topic)) return together(topic, d);
+    switch (topic) {
+      case 'me': { if (!loggedIn()) return null; const a = await this.account(); return a && { uid: a.uid, name: a.name }; }
+      case 'songs': return details((d.ids || []).map(String).filter((x) => /^\d+$/.test(x)).slice(0, 1000));
+      case 'link': return resolveShare(d.url);
+      default: return null;
+    }
+  },
   // 宿主媒体规则：封面 / 音频 / MV CDN 需要的请求头与封面缩略图尺寸参数（宿主 0.6.9+ 读取）
   media: [
     { hosts: ['126.net', '163.com'], headers: { Referer: 'https://music.163.com/', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' },

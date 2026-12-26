@@ -159,6 +159,31 @@
       }
     },
     {
+      "id": "listen_together",
+      "name": "一起听",
+      "type": "feature",
+      "version": "0.1.0",
+      "author": "NEKOPLAY",
+      "desc": "用网易云的「一起听」和朋友同步听歌：自己开房间，或者进朋友的房间",
+      "minHost": "0.8.0",
+      "permissions": "storage, player.control",
+      "requires": "bus, player.execute, player.snapshot, events.on",
+      "url": "listen_together.js",
+      "sha256": "58b2e099d4e495941f83c4539bb9cb58aa2ae53c9f866369253e5d9db77d7f97",
+      "api": 4,
+      "details": "尝鲜功能：用的是非官方接口，还没有大范围试过，可能不稳定，也可能触发网易云风控，建议先用小号试\n开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制\n进朋友的房间：粘贴邀请链接，播放列表换成房间里的，跟着对方放；自己按暂停就先不跟，随时可以接着跟\n只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制\n需要新版「网易云音乐」插件（1.9.0 起）并登录；登录信息只留在那个插件里，这个插件拿不到，也不联网",
+      "i18n": {
+        "en": {
+          "name": "Listen Together",
+          "desc": "Listen in sync with a friend through NetEase's Listen Together: host a room or join one"
+        },
+        "ja": {
+          "name": "一緒に聴く",
+          "desc": "NetEase の「一緒に聴く」で友だちと同期再生：部屋を開く、または参加する"
+        }
+      }
+    },
+    {
       "id": "lyric_translate",
       "name": "歌词翻译",
       "type": "feature",
@@ -217,15 +242,15 @@
       "id": "netease",
       "name": "网易云音乐",
       "type": "source",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "author": "NEKOPLAY",
       "desc": "网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式",
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "8ae178c6f5a06592034ea18f5319b4be10920402c7e894f943cd5e0747bdea0a",
+      "sha256": "1a539939b77e515b8b61be82b429ac4f707670eb28ab78a924bdf809931656b0",
       "api": 4,
-      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介",
+      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索\n逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜\n评论与楼中楼、MV、电台、云盘\n扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介\n给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件",
       "screenshots": [
         "screenshots/netease-1.jpg"
       ],

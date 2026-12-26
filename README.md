@@ -49,6 +49,12 @@ python3 gen-index.py
 node smoke-test.mjs
 ```
 
+   改了 `listen_together.js` 或 `netease.js` 里的一起听部分，再跑一遍两端联调（假的网易云服务加两台假播放器，不联网）：
+
+```bash
+node listen-together-test.mjs
+```
+
 5. CI 还会拉本体仓库，把每个插件装进本体真实的插件运行环境（QuickJS + 本体接口）跑一遍：装得上、跑得起来、浮窗在播放中和空闲两种状态下都算得出合法节点树、`nk.host.has()` 探测的能力名和声明的权限名本体认得。本地跑法（本体仓库放在旁边）：
 
 ```bash
