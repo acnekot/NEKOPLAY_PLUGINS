@@ -599,7 +599,10 @@ function rejoin(r) { r.held = ''; r.want = null; r.key = ''; r.fail = ''; r.pull
 // 不经过网易云：房间的列表和进度放在自己部署的中转服务上（relay/ 目录），每台设备用自己装的音源放同一首歌。
 // 发出去的只有歌名、歌手、专辑、时长、封面和音源里的编号，没有登录信息、播放地址、本机路径
 let self = null;        // 正在的自建房间
-const SELF = nk.host.has('player.matchTrack') && nk.host.has('player.queues@3') && nk.host.has('player.snapshot@2') && nk.host.has('net.session') && nk.host.has('storage.secure');
+const SELF = nk.host.has('player.matchTrack') && nk.host.has('player.queues@3') && nk.host.has('player.snapshot@2') && nk.host.has('net.session');
+/** 口令和房间令牌放系统密钥库；没有密钥库的设备（有的 Linux）只记在内存里，关掉应用要重填 */
+const SAFE = nk.host.has('storage.secure'), short = {};
+const vault = SAFE ? nk.secureStorage : { get: async (k) => short[k] || null, set: async (k, v) => { short[k] = v; }, remove: async (k) => { delete short[k]; } };
 const PING = 25000, SILENT = 60000, TIME_EVERY = 300000, GIVE_UP = 45000, AGAIN = 15000;
 /** 进度差多少才拉回来：刚开始放的那几秒、平时；两次之间最少隔多久 */
 const TOL_FRESH = 400, TOL = 800, FIX_GAP = 8000;
@@ -695,7 +698,7 @@ function broken(S, x, why) {
 
 // ---------- 连接 ----------
 const roomNow = (S) => Date.now() + S.skew;
-const saveSelf = () => { nk.store.set('self', self ? { base: self.base, code: self.code } : null); nk.secureStorage.set('selfToken', self ? self.token || '' : null).catch(() => {}); };
+const saveSelf = () => { nk.store.set('self', self ? { base: self.base, code: self.code } : null); vault.set('selfToken', self ? self.token || '' : null).catch(() => {}); };
 
 function openSelf(o) {
   self = {
@@ -802,19 +805,19 @@ function tell(S, op, args, more) {
 // ---------- 开房、进房 ----------
 async function askServer() {
   const text = await nk.ui.prompt('中转服务的地址', { value: nk.store.get('server') || '', hint: 'https://…' }); if (text == null) return {};
-  if (!text.trim()) { nk.store.set('server', null); await nk.secureStorage.remove('roomKey'); return { toast: '已经清掉' }; }
+  if (!text.trim()) { nk.store.set('server', null); await vault.remove('roomKey'); return { toast: '已经清掉' }; }
   const base = baseOf(text); if (!base) return { toast: '地址认不出来，要像 https://listen.example.com 这样' };
   const key = await nk.ui.prompt('开房口令', { hint: '部署中转服务时设的那个', password: true }); if (key == null) return {};
-  if (key.trim()) await nk.secureStorage.set('roomKey', key.trim());
-  else if (!(await nk.secureStorage.get('roomKey'))) return { toast: '没有口令开不了房间' };
+  if (key.trim()) await vault.set('roomKey', key.trim());
+  else if (!(await vault.get('roomKey'))) return { toast: '没有口令开不了房间' };
   nk.store.set('server', base);
   const h = await relay(base, '/v1/health');
-  return { toast: h.ready === false ? '地址对了，但中转服务还没设置开房口令' : '填好了，能连上' };
+  return { toast: h.ready === false ? '地址对了，但中转服务还没设置开房口令' : SAFE ? '填好了，能连上' : '能连上。这台设备没有系统密钥库，口令只记到关掉应用' };
 }
 async function pair(base) { if (!(await nk.net.pair(base.replace(/^http/, 'ws')))) { const e = new Error('没有允许连接这个服务器'); e.why = 'pair'; throw e; } }
 async function createSelf() {
   const base = nk.store.get('server'); if (!base) throw new Error('还没填中转服务的地址');
-  const key = await nk.secureStorage.get('roomKey'); if (!key) throw new Error('还没填开房口令');
+  const key = await vault.get('roomKey'); if (!key) throw new Error('还没填开房口令');
   await pair(base);
   const r = await relay(base, '/v1/rooms', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, json: {} });
   const now = heard();
@@ -838,7 +841,7 @@ async function joinSelf(inv) {
 }
 async function resumeSelf() {
   const old = nk.store.get('self'); if (!old) return {};
-  const token = await nk.secureStorage.get('selfToken');
+  const token = await vault.get('selfToken');
   try { await pair(old.base); await relay(old.base, '/v1/rooms/' + old.code); } catch (e) { if (e.why === 'missing') { nk.store.set('self', null); return { toast: '上次的房间已经结束了' }; } throw e; }
   await run({ op: 'openQueue', apart: true, advance: 'plugin' });
   openSelf({ base: old.base, code: old.code, token });

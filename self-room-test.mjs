@@ -133,6 +133,10 @@ tests['排查信息里没有地址、房间号、口令、名字；长列表只�
   await A.act('nick', '小猫'); await clock.run(500); await A.act('diag'); for (const s of [ADDR, 'ROOM', KEY, '小猫', 'secret']) assert.ok(!A.copied.includes(s), '不该出现 ' + s); assert.match(A.copied, /进自建房间/); assert.ok(!room.open && B);
 };
 
+tests['没有系统密钥库的设备也能用，口令只记在内存里'] = async () => {
+  const clock = new Clock(), server = new Server(clock), relay = new Relay(clock), A = new App(clock, server, null, 'netease', { relay, lacks: ['storage.secure'] }); A.restart(); A.answers = [ADDR, KEY]; assert.match((await A.act('server')).toast, /只记到关掉应用/);
+  A.play([500]); await clock.run(1000); assert.match((await A.act('createSelf')).toast, /房间开好了/); assert.equal(A.secure.size, 0); assert.ok(![...A.stores.listen_together.values()].join().includes(KEY)); await A.act('leave'); A.restart(); assert.match((await A.act('createSelf')).toast, /还没填开房口令/);
+};
 tests['插件里的时间线算法和中转服务的一样'] = async () => {
   const body = fs.readFileSync(new URL('./listen_together.js', import.meta.url), 'utf8').match(/\nfunction locate\(list, mode, cur, now, gap\) \{[\s\S]*?\n\}/)[0], mine = new Function(body + '; return locate;')(), rnd = random(7);
   for (let i = 0; i < 4000; i++) {
