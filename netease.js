@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.3.0
+// @version 2.3.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -17,7 +17,7 @@
 // @details 评论与楼中楼、MV、电台、云盘
 // @details 两条接口：默认模拟手机客户端，连不上、被拦或给的音质偏低时自动换网页接口
 // @details 登录账号和会员账号分开设：登录账号管歌单、喜欢、私信，会员账号管取歌，各自能指定只走哪条接口（设置 → 播放 → 账号和接口）
-// @details 会员账号默认沿用登录账号；也可以单独扫码登录一个会员号，登录账号放不了的会员歌用它来在线播放，凭证存在系统密钥库
+// @details 会员账号默认沿用登录账号；也可以单独扫码登录一个会员号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
@@ -28,7 +28,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.3.0';
+const VERSION = '2.3.1';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -374,13 +374,14 @@ function askedOther(k, better) {
 function noteGot(x) { nk.store.set('streamLog', [Object.assign({ at: Date.now() }, x)].concat(nk.store.get('streamLog') || []).slice(0, 10)); }
 
 /**
- * 取播放地址：从要的音质往下找。{ item } 完整的；{ trial } 只有试听；vip 是不是会员限制；error 给人看的原因。
+ * 取播放地址：从要的音质往下找。{ item } 完整的，low 是不是比要的（或这首最高的）低；{ trial } 只有试听；vip 是不是会员限制；error 给人看的原因。
  * 接口常常答应了、给的却是低一档，所以要看实际给的是哪一档。自动时，给不出完整的、或者比该有的低，就再问一次另一条接口，用更好的那份
  */
 async function fetchStream(id, quality, own) {
-  const g = own ? vipLanes : playLanes, top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
+  const g = own ? vipLanes : playLanes, top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, low: false, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
   const ask = async (i, o) => {
     const { j, ch } = await call(STREAM, { ids: `[${id}]`, level: LEVELS[i], encodeType: 'flac' }, Object.assign({ play: true, ok: (x) => Array.isArray(x.data) }, own, o));
+    if (codeOf(j) === 301) out.vip = true;   // 这个账号没登录，换会员账号也许能放
     if (codeOf(j) !== 200) throw new Error(codeOf(j) === 301 ? '请先登录网易云' : (j.message || j.msg || '接口错误') + '（' + codeOf(j) + '）');
     const d = (j.data || [])[0] || {}, at = levelOf(d, i), got = { ch, at, fee: Number(d.fee) || 0, full: null };
     if (d.fee === 1) out.vip = true;
@@ -411,6 +412,7 @@ async function fetchStream(id, quality, own) {
       if (better) { got = x; out.item = x.full; g.restFor(first, STREAM, 'low'); g.noteSwitch(STREAM, first, other, 'low'); }
     }
   }
+  out.low = !!out.item && got.at < want;
   if (out.item && got.at >= want) g.worked(got.ch, STREAM, true);
   if (out.item && !own) noteGot({ want: top, has: tops.has(String(id)) ? tops.get(String(id)) : -1, at: got.at, kbps: out.item.kbps, fee: got.fee, ch: got.ch });
   return out;
@@ -712,14 +714,15 @@ nk.register({
   // ---------- 播放 / 歌词 ----------
   async stream(id, quality) {
     const r = await fetchStream(id, quality);
-    if (r.item) return r.item;
-    if (!r.vip) return { error: r.error };
-    // vip 是交给 resolvePlayback 的：会员账号用谁、走哪条。restriction 会让本体去找单独登录的账号；沿用时没有可放的就不写，试听的照写，本体靠它知道这不是整首
-    const from = await vipFrom(), vip = Object.assign({ from }, playLanes.hint());
+    if (r.item ? !r.low : !r.vip) return r.item || { error: r.error };
+    // vip 是交给 resolvePlayback 的：会员账号用谁、走哪条。restriction 会让本体去找单独登录的账号：vip 是放不了，quality 是完整但音质偏低（老本体不认，照常放这份）。
+    // 沿用时不写；只有试听的照写，本体靠它知道这不是整首
+    const from = await vipFrom(), vip = Object.assign({ from, has: tops.has(String(id)) ? tops.get(String(id)) : -1 }, playLanes.hint());
+    if (r.item) return from === 'own' ? Object.assign({}, r.item, { restriction: 'quality', vip }) : r.item;
     if (r.trial && nk.store.get('allowTrial') === true) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP', vip });
     return from === 'own' ? { error: r.error, restriction: 'vip', vip } : { error: r.error };
   },
-  /** 登录账号因为会员限制放不了时，本体拿单独登录的会员账号来取一次在线播放地址；读不到、也不碰登录账号。选了沿用就不取 */
+  /** 登录账号因为会员限制放不了、或者给的音质偏低时，本体拿单独登录的会员账号来取一次在线播放地址；读不到、也不碰登录账号。选了沿用就不取 */
   async resolvePlayback(id, quality, primary, ctx) {
     const vip = (primary && primary.vip) || {};
     if (vip.from === 'login') return null;
@@ -727,9 +730,12 @@ nk.register({
     if (!ck) return { status: 'relogin' };
     const own = { cookie: ck };
     vipLanes.adopt(vip);
+    if (vip.has >= 0) tops.set(String(id), vip.has);
+    // 登录账号已经给了完整的：不比那份好就不用
+    const least = primary && primary.restriction === 'quality' ? LEVELS.indexOf(primary.level) : -1;
     try {
       const r = await fetchStream(id, quality, own);
-      if (r.item) return Object.assign({ status: 'ok', badge: '会员账号' }, r.item);
+      if (r.item && LEVELS.indexOf(r.item.level) > least) return Object.assign({ status: 'ok', badge: '会员账号' }, r.item);
       const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true, cookie: ck })).j;
       return [200, 301].includes(codeOf(j)) && !j.profile ? { status: 'relogin' } : null;
     } catch (e) { return { status: 'temporaryError' }; }
