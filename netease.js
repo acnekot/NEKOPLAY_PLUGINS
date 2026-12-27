@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.1.1
+// @version 2.2.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -962,6 +962,20 @@ nk.register({
   async shareMessage(id, kind, res, text) {
     if (!['song', 'playlist'].includes(kind) || !/^\d+$/.test(String(res))) throw new Error('这个不能用私信分享');
     return dmSend(id, { type: kind, id: String(res), msg: String(text || '').trim() });
+  },
+  /** 发图片的第一步：只上传（和换歌单封面同一个图床），还没有发给任何人；返回的东西交给 sendImage */
+  async uploadImage(x) {
+    dmLogin();
+    const w = Math.round(Number((x || {}).w)), h = Math.round(Number((x || {}).h));
+    if (!x || !x.base64 || !(w > 0) || !(h > 0)) throw new Error('这张图片读不了');
+    const doc = String(await nosUpload(x.base64, 'msg_') || '');
+    if (!/^\d+$/.test(doc)) throw new Error('网易云没有返回图片编号');
+    return { doc, w, h };
+  },
+  /** 第二步：把传好的图发给一个人 */
+  async sendImage(id, x) {
+    if (!x || !/^\d+$/.test(String(x.doc)) || !(x.w > 0) || !(x.h > 0)) throw new Error('图片还没传好');
+    return dmSend(id, { type: 'pic', picinfo: JSON.stringify({ picIdStr: String(x.doc), width: x.w, height: x.h, format: 'jpg', type: 0 }) });
   },
   /**
    * 发一张一起听的邀请卡片，和官方 App 里邀请好友是同一个接口，文字和头像由网易云自己填。

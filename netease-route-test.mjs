@@ -108,7 +108,7 @@ const tests = {
       assert.ok(!(ra && ra.error), fn + ' ' + JSON.stringify(ra)); assert.deepEqual(ra, rb, fn); assert.deepEqual(ra, rc, fn + ' 客户端断了悄悄换');
     }
     const missing = Object.keys(load().s).filter((k) => typeof load().s[k] === 'function' && !(k in READS) && !(k in WRITES));
-    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendMessage', 'setCookie', 'shareMessage', 'songChorus', 'verifyCredentials'], '新加的功能要放进上面两张表里');
+    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendImage', 'sendMessage', 'setCookie', 'shareMessage', 'songChorus', 'uploadImage', 'verifyCredentials'], '新加的功能要放进上面两张表里');
   },
   async '每个改数据的功能：只发一次，没成也不换接口重发，下一次点才走另一条'() {
     for (const [fn, [args, first, path]] of Object.entries(WRITES)) {
