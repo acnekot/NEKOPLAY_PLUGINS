@@ -1095,7 +1095,7 @@ const button = (t, action, primary) => ({ type: 'button', text: t, action, prima
 const row = (...children) => ({ type: 'row', gap: 8, children });
 
 function selfView() {
-  const S = self, me = S.members.find((m) => m.id === S.me), state = S.away ? '房间挂着' : S.hold ? '你停在这里' : !S.me ? '正在进房' : !S.list.length ? '等人加歌' : S.done ? '放完了' : S.fail ? '等下一首' : '一起听着';
+  const S = self, me = S.members.find((m) => m.id === S.me), state = S.away ? '房间挂着' : S.hold ? '你停在这里' : !S.me ? '正在进房' : !S.list.length ? '等人加歌' : S.done ? '放完了' : S.fail ? '等下一首' : '正在一起听';
   return { state, link: S.link, why: S.why, self: true, role: S.role, name: me ? me.name : '', others: S.members.filter((m) => m.id !== S.me).map((m) => m.name), now: S.now ? S.now.k : '', finding: S.finding || '', fail: S.away ? '' : S.fail || '', via: S.via || '',
     hold: S.away ? '' : S.hold, away: S.away, mode: S.state ? S.state.mode : '', n: S.list.length, busy };
 }
