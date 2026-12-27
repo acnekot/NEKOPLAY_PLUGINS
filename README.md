@@ -55,6 +55,8 @@ node smoke-test.mjs
 
 ```bash
 node listen-together-test.mjs
+node self-room-test.mjs              # 自建房间；SEEDS=200 多跑几轮随机操作
+(cd relay && npm ci && npm test)     # 自建房间的中转服务，用法见 relay/README.md
 ```
 
    改了 `netease.js` 再跑下面两个（假服务，不联网）。新加的功能要放进 `netease-route-test.mjs` 开头的读 / 改两张表：改数据的只能发一次，不能换接口重发。
