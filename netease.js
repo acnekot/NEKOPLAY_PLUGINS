@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.2.1
+// @version 2.3.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -15,8 +15,9 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
-// @details 两条接口：默认模拟手机客户端，连不上、被拦或给的音质偏低时自动换网页接口；在 设置 → 播放 里能指定只走哪条
-// @details 会员播放账号：主账号放不了的会员歌，可以另外扫码登录一个会员号来在线播放，凭证存在系统密钥库
+// @details 两条接口：默认模拟手机客户端，连不上、被拦或给的音质偏低时自动换网页接口
+// @details 登录账号和会员账号分开设：登录账号管歌单、喜欢、私信，会员账号管取歌，各自能指定只走哪条接口（设置 → 播放 → 账号和接口）
+// @details 会员账号默认沿用登录账号；也可以单独扫码登录一个会员号，登录账号放不了的会员歌用它来在线播放，凭证存在系统密钥库
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
@@ -27,7 +28,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.2.1';
+const VERSION = '2.3.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -113,68 +114,93 @@ const NAMES = { eapi: '客户端接口', weapi: '网页接口' };
 const WHY = { net: '没连上', page: '返回的不是数据', risk: '被风控拦截', reply: '返回不对', low: '给的音质偏低' };
 /** 歇多久（分钟）：第一次、最多 */
 const REST = { net: [2, 30], page: [2, 30], risk: [2, 30], reply: [60, 1440], low: [60, 1440] };
-const transport = () => { const m = nk.store.get('transport'); return m === 'eapi' || m === 'weapi' ? m : 'auto'; };
 const codeOf = (j) => Number(j.code === undefined ? 200 : j.code);
 const isRisk = (c) => c === -460 || c === -462;
 const riskError = (c) => Object.assign(new Error('被网易云风控拦截' + (c ? '（' + c + '）' : '') + '，稍后再试'), { why: 'risk' });
 /** 路径里的编号换成 *，歇着的记录和排查信息里都不留具体是哪首歌、哪个人 */
 const pathKey = (rel) => rel.replace(/(^|[/_])\d{2,}(?=\/|$)/g, '$1*');
-/** 歇着的：{ 'eapi': 整条, 'eapi 路径': 只这个路径 } → { until, n, why } */
-let rest = null, keep = true;
-function resting(id) {
-  if (!rest) rest = nk.store.get('route') || {};
-  const x = rest[id]; return x && x.until > Date.now() ? x : null;
-}
-function saveRest() {
-  const ids = Object.keys(rest).sort((a, b) => rest[b].until - rest[a].until);
-  for (const id of ids) if (ids.indexOf(id) >= 60 || rest[id].until < Date.now() - 864e5) delete rest[id];
-  if (keep) nk.store.set('route', rest);
-}
-function takeRest(id, why) {
-  if (resting(id)) return;   // 几个请求一起失败只算一次
-  const old = rest[id], n = old && old.why === why ? Math.min(old.n + 1, 12) : 1, [first, max] = REST[why];
-  rest[id] = { until: Date.now() + Math.min(first * 2 ** (n - 1), max) * 60000, n, why };
-  saveRest();
-}
-/** 这条好了，把记着的清掉。音质偏低的不在这里清：接口答应了不等于给够了，由取歌那边看过档位再说（quality） */
-function worked(ch, key, quality) {
-  let hit = false;
-  for (const id of [ch, ch + ' ' + key]) if (!resting(id) && rest[id] && (quality || rest[id].why !== 'low')) { delete rest[id]; hit = true; }
-  if (hit) saveRest();
-}
-/** 自动时现在主要走哪条（设置里显示） */
-const mainLane = () => (transport() !== 'auto' ? transport() : resting('eapi') ? 'weapi' : 'eapi');
-function noteLane() { if (keep && nk.store.get('routeNow') !== mainLane()) nk.store.set('routeNow', mainLane()); }
-/** 换接口的记录：进本体的调试日志，也留最近 30 条给「复制排查信息」 */
-function noteSwitch(key, from, to, why) {
-  nk.log('接口切换', key, NAMES[from] + ' → ' + NAMES[to], WHY[why]);
-  if (keep) nk.store.set('routeLog', [{ at: Date.now(), key, from, to, why }].concat(nk.store.get('routeLog') || []).slice(0, 30));
-}
-/** 这次能走的，按先后排；整条或这个路径歇着的往后放，这个路径被风控拦过的不走 */
-function lanes(key, o) {
-  const one = o.only || (transport() !== 'auto' ? transport() : '');
-  const all = one ? [one] : o.web ? ['weapi', 'eapi'] : ['eapi', 'weapi'];
-  const cost = (ch) => (one ? 0 : (resting(ch) ? 2 : 0) + (resting(ch + ' ' + key) ? 1 : 0));
-  return all.filter((ch) => { const x = resting(ch + ' ' + key); return !(x && x.why === 'risk'); }).sort((a, b) => cost(a) - cost(b));
-}
-function restFor(ch, key, why) {
-  if (why === 'net') return takeRest(ch, 'net');
-  takeRest(ch + ' ' + key, why);
-  // 好几个路径都被拦，多半是整条被盯上了：先换到另一条
+const STREAM = 'song/enhance/player/url/v1';
+const LANES = [{ value: 'auto', label: '自动' }, { value: 'eapi', label: NAMES.eapi }, { value: 'weapi', label: NAMES.weapi }];
+const laneMode = (m) => (m === 'eapi' || m === 'weapi' ? m : 'auto');
+/**
+ * 一套走线：选了哪条、歇着哪些、换过几次，各套分开记，一套断了不影响另一套。
+ * keys 是存到本机的三个键（选的哪条、歇着的、换过的记录）；不给就只记在内存里。main 是主要的那个路径，显示「现在走哪条」时也看它
+ */
+function laneSet(name, keys, main) {
+  const load = (i) => (keys ? nk.store.get(keys[i]) : null), save = (i, v) => { if (keys) nk.store.set(keys[i], v); };
+  /** 歇着的：{ 'eapi': 整条, 'eapi 路径': 只这个路径 } → { until, n, why } */
+  let rest = null, given = 'auto';
+  const all = () => rest || (rest = load(1) || {});
   const blocked = (w) => w !== 'reply' && w !== 'low';
-  if (blocked(why) && Object.keys(rest).filter((id) => id.startsWith(ch + ' ') && blocked(rest[id].why) && resting(id)).length >= 3) takeRest(ch, why);
+  const g = {
+    name,
+    mode: () => (keys ? laneMode(load(0)) : given),
+    setMode(m) { if (keys) save(0, laneMode(m)); else given = laneMode(m); },
+    resting(id) { const x = all()[id]; return x && x.until > Date.now() ? x : null; },
+    /** 现在歇着的编号，或者整条歇着的几条（交给单独登录的会员账号，免得它再去碰刚断了的） */
+    rests: () => Object.keys(all()).filter(g.resting),
+    hint: () => ({ mode: g.mode(), rest: Object.fromEntries(['eapi', 'weapi'].filter(g.resting).map((ch) => [ch, rest[ch]])) }),
+    adopt(h) { g.setMode(h && h.mode); rest = Object.assign({}, h && h.rest); },
+    why: (id) => WHY[rest[id].why], until: (id) => rest[id].until,
+    save() {
+      const ids = Object.keys(rest).sort((a, b) => rest[b].until - rest[a].until);
+      for (const id of ids) if (ids.indexOf(id) >= 60 || rest[id].until < Date.now() - 864e5) delete rest[id];
+      save(1, rest);
+    },
+    take(id, why) {
+      if (g.resting(id)) return;   // 几个请求一起失败只算一次
+      const old = rest[id], n = old && old.why === why ? Math.min(old.n + 1, 12) : 1, [first, max] = REST[why];
+      rest[id] = { until: Date.now() + Math.min(first * 2 ** (n - 1), max) * 60000, n, why };
+      g.save();
+    },
+    /** 这条好了，把记着的清掉。音质偏低的不在这里清：接口答应了不等于给够了，由取歌那边看过档位再说（quality） */
+    worked(ch, key, quality) {
+      let hit = false;
+      for (const id of [ch, ch + ' ' + key]) if (!g.resting(id) && rest[id] && (quality || rest[id].why !== 'low')) { delete rest[id]; hit = true; }
+      if (hit) g.save();
+    },
+    /** 自动时现在为什么没走客户端接口：歇着的那一项，没有就是 null */
+    off: () => (g.mode() !== 'auto' ? null : g.resting('eapi') || (main ? g.resting('eapi ' + main) : null)),
+    now: () => (g.mode() !== 'auto' ? g.mode() : g.off() ? 'weapi' : 'eapi'),
+    /** 换接口的记录：进本体的调试日志，也留最近 30 条给「复制排查信息」 */
+    log: () => load(2) || [],
+    noteSwitch(key, from, to, why) {
+      nk.log('接口切换', name, key, NAMES[from] + ' → ' + NAMES[to], WHY[why]);
+      save(2, [{ at: Date.now(), key, from, to, why }].concat(g.log()).slice(0, 30));
+    },
+    /** 这次能走的，按先后排；整条或这个路径歇着的往后放，这个路径被风控拦过的不走 */
+    order(key, o) {
+      const one = o.only || (g.mode() !== 'auto' ? g.mode() : '');
+      const list = one ? [one] : o.web ? ['weapi', 'eapi'] : ['eapi', 'weapi'];
+      const cost = (ch) => (one ? 0 : (g.resting(ch) ? 2 : 0) + (g.resting(ch + ' ' + key) ? 1 : 0));
+      return list.filter((ch) => { const x = g.resting(ch + ' ' + key); return !(x && x.why === 'risk'); }).sort((a, b) => cost(a) - cost(b));
+    },
+    restFor(ch, key, why) {
+      if (why === 'net') return g.take(ch, 'net');
+      g.take(ch + ' ' + key, why);
+      // 好几个路径都被拦，多半是整条被盯上了：先换到另一条
+      if (blocked(why) && Object.keys(rest).filter((id) => id.startsWith(ch + ' ') && blocked(rest[id].why) && g.resting(id)).length >= 3) g.take(ch, why);
+    },
+  };
+  return g;
 }
+/** 登录账号：歌单、喜欢、私信这些 */
+const loginLanes = laneSet('登录账号', ['transport', 'route', 'routeLog']);
+/** 会员账号：只管取歌的播放和下载地址 */
+const playLanes = laneSet('会员账号', ['playTransport', 'playRoute', 'playRouteLog'], STREAM);
+/** 单独登录的会员账号：在读不到本机存储的独立环境里跑，选了哪条由 stream 交过来，只记在内存里 */
+const vipLanes = laneSet('会员账号', null, STREAM);
+const lanesFor = (o) => (o.cookie !== undefined ? vipLanes : o.play ? playLanes : loginLanes);
 /**
  * 发一个请求，返回 send 的结果（返回码由调用的地方看）。
  * o.write 改数据，只发一次；o.web 没有公开的手机端写法，自动时先走网页接口；o.only 只有这一条有；
- * o.ok(j) 怎样才算拿到了；o.fine 这几个返回码也是正常答复；o.both 要两条都答过才算数
+ * o.play 取歌，走会员账号那一套；o.ok(j) 怎样才算拿到了；o.fine 这几个返回码也是正常答复；o.both 要两条都答过才算数
  */
 async function call(rel, data, o) {
   o = o || {};
-  if (o.cookie !== undefined) keep = false;
-  const key = pathKey(rel), order = lanes(key, o), auto = !o.only && transport() === 'auto';
+  const g = lanesFor(o), key = pathKey(rel), order = g.order(key, o), auto = !o.only && g.mode() === 'auto';
   if (!order.length) {
-    const x = resting((o.only || (auto ? 'weapi' : transport())) + ' ' + key);
+    const x = g.resting((o.only || (auto ? 'weapi' : g.mode())) + ' ' + key);
     throw Object.assign(riskError(), { message: '被网易云风控拦截，' + Math.max(1, Math.ceil(((x ? x.until : 0) - Date.now()) / 60000)) + ' 分钟后再试' });
   }
   const good = (j) => { const c = codeOf(j); return (c === 200 || (o.fine || []).includes(c)) && (!o.ok || o.ok(j)); };
@@ -187,22 +213,20 @@ async function call(rel, data, o) {
       if (isRisk(codeOf(t.r.j))) { t.why = 'risk'; t.e = riskError(codeOf(t.r.j)); t.r = null; } else if (!good(t.r.j)) t.why = 'reply';
     } catch (e) { if (e.code === 'permission') throw e; t.e = e; t.why = e.why || 'net'; }
     if (!t.why) {
-      if (first) { if (first.why !== 'risk') restFor(first.ch, key, first.why); noteSwitch(key, first.ch, ch, first.why); }
-      worked(ch, key); if (auto) noteLane();
+      if (first) { if (first.why !== 'risk') g.restFor(first.ch, key, first.why); g.noteSwitch(key, first.ch, ch, first.why); }
+      g.worked(ch, key);
       return t.r;
     }
-    if (t.why === 'risk') restFor(ch, key, 'risk');
+    if (t.why === 'risk') g.restFor(ch, key, 'risk');
     if (i + 1 < tries.length) { first = t; continue; }
     // 到这里是都没成。只发一次的：记下来，下次走另一条；没登录换哪条都一样，不记
     if (!first) {
-      if (auto && t.why !== 'risk' && !(t.r && codeOf(t.r.j) === 301)) restFor(ch, key, t.why);
-      if (auto) noteLane();
+      if (auto && t.why !== 'risk' && !(t.r && codeOf(t.r.j) === 301)) g.restFor(ch, key, t.why);
       if (t.r) return t.r;
       throw t.e;
     }
     // 前一条压根没答、这一条答了，说明是前一条的问题
-    if (t.r && !first.r) { if (first.why !== 'risk') restFor(first.ch, key, first.why); noteSwitch(key, first.ch, ch, first.why); }
-    if (auto) noteLane();
+    if (t.r && !first.r) { if (first.why !== 'risk') g.restFor(first.ch, key, first.why); g.noteSwitch(key, first.ch, ch, first.why); }
     if (t.r && !(first.r && codeOf(first.r.j) === 200 && codeOf(t.r.j) !== 200)) return t.r;
     if (first.r && !o.both) return first.r;
     if (first.why === 'risk' || t.why === 'risk') throw first.why === 'risk' ? first.e : t.e;
@@ -327,7 +351,6 @@ function saveCookie(text) {
   if (!ck) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
   nk.store.set('cookie', ck); uidCache = null; low = {};
 }
-const STREAM = 'song/enhance/player/url/v1';
 /** 实际是哪一档。照返回里写的来；没写、或者写着无损给的却是 MP3 这类，按格式和码率算 */
 function levelOf(d, asked) {
   const type = (d.type || '').toLowerCase(), br = Number(d.br) || 0, i = LEVELS.indexOf(d.level), lossy = !!type && type !== 'flac';
@@ -348,16 +371,16 @@ function askedOther(k, better) {
   low[k] = { n, until: Date.now() + LOW_REST };
 }
 /** 最近几次取到哪一档，给「复制排查信息」用，不记是哪首歌 */
-function noteGot(x) { if (keep) nk.store.set('streamLog', [Object.assign({ at: Date.now() }, x)].concat(nk.store.get('streamLog') || []).slice(0, 10)); }
+function noteGot(x) { nk.store.set('streamLog', [Object.assign({ at: Date.now() }, x)].concat(nk.store.get('streamLog') || []).slice(0, 10)); }
 
 /**
  * 取播放地址：从要的音质往下找。{ item } 完整的；{ trial } 只有试听；vip 是不是会员限制；error 给人看的原因。
  * 接口常常答应了、给的却是低一档，所以要看实际给的是哪一档。自动时，给不出完整的、或者比该有的低，就再问一次另一条接口，用更好的那份
  */
 async function fetchStream(id, quality, own) {
-  const top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
+  const g = own ? vipLanes : playLanes, top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
   const ask = async (i, o) => {
-    const { j, ch } = await call(STREAM, { ids: `[${id}]`, level: LEVELS[i], encodeType: 'flac' }, Object.assign({ ok: (x) => Array.isArray(x.data) }, own, o));
+    const { j, ch } = await call(STREAM, { ids: `[${id}]`, level: LEVELS[i], encodeType: 'flac' }, Object.assign({ play: true, ok: (x) => Array.isArray(x.data) }, own, o));
     if (codeOf(j) !== 200) throw new Error(codeOf(j) === 301 ? '请先登录网易云' : (j.message || j.msg || '接口错误') + '（' + codeOf(j) + '）');
     const d = (j.data || [])[0] || {}, at = levelOf(d, i), got = { ch, at, fee: Number(d.fee) || 0, full: null };
     if (d.fee === 1) out.vip = true;
@@ -374,22 +397,22 @@ async function fetchStream(id, quality, own) {
       if (e.why || e.code || /^网络错误/.test(out.error)) return out;   // 换音质也没用，别再试
     }
   }
-  const auto = transport() === 'auto', first = got && got.ch, want = Math.min(top, tops.has(String(id)) ? tops.get(String(id)) : top);
+  const auto = g.mode() === 'auto', first = got && got.ch, want = Math.min(top, tops.has(String(id)) ? tops.get(String(id)) : top);
   if (!out.item && app && auto) {
-    try { got = await ask(top, { only: 'weapi' }); out.item = got.full; if (out.item) { restFor('eapi', STREAM, 'reply'); noteSwitch(STREAM, 'eapi', 'weapi', 'reply'); } } catch (e) { /* 保留前面的原因 */ }
+    try { got = await ask(top, { only: 'weapi' }); out.item = got.full; if (out.item) { g.restFor('eapi', STREAM, 'reply'); g.noteSwitch(STREAM, 'eapi', 'weapi', 'reply'); } } catch (e) { /* 保留前面的原因 */ }
   } else if (out.item && got.at < want && auto) {
     const other = first === 'eapi' ? 'weapi' : 'eapi', k = [got.fee, top, got.at, tops.has(String(id)) ? 1 : 0].join(' ');
     // 另一条正歇着就别碰；等的时间也给短一点，已经有能放的了
-    if (!resting(other) && !resting(other + ' ' + STREAM) && mayAskOther(k)) {
+    if (!g.resting(other) && !g.resting(other + ' ' + STREAM) && mayAskOther(k)) {
       const had = got; let x = null;
       try { x = await ask(top, { only: other, timeout: 4 }); } catch (e) { /* 用手上这份 */ }
       const better = !!(x && x.full && x.at > had.at);
       askedOther(k, better);
-      if (better) { got = x; out.item = x.full; restFor(first, STREAM, 'low'); noteSwitch(STREAM, first, other, 'low'); }
+      if (better) { got = x; out.item = x.full; g.restFor(first, STREAM, 'low'); g.noteSwitch(STREAM, first, other, 'low'); }
     }
   }
-  if (out.item && got.at >= want) worked(got.ch, STREAM, true);
-  if (out.item) noteGot({ want: top, has: tops.has(String(id)) ? tops.get(String(id)) : -1, at: got.at, kbps: out.item.kbps, fee: got.fee, ch: got.ch });
+  if (out.item && got.at >= want) g.worked(got.ch, STREAM, true);
+  if (out.item && !own) noteGot({ want: top, has: tops.has(String(id)) ? tops.get(String(id)) : -1, at: got.at, kbps: out.item.kbps, fee: got.fee, ch: got.ch });
   return out;
 }
 const weblog = (action, json) => api('feedback/weblog', { logs: JSON.stringify([{ action, json }]) }, { write: true, web: true, app: { host: 'clientlog.music.163.com' } });
@@ -608,24 +631,38 @@ async function dmOnce(id, rel, data) {
 const dmSend = async (id, data) => { await dmOnce(id, 'msg/private/send', (to) => Object.assign({}, data, { userIds: '[' + to + ']' })); return true; };
 
 // ---------- 设置页用到的 ----------
-const LANES = [{ value: 'auto', label: '自动' }, { value: 'eapi', label: NAMES.eapi }, { value: 'weapi', label: NAMES.weapi }];
 const hasVipSlot = nk.host.has('auth.slot') && nk.host.has('source.sessions');
 const clock = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-function laneText() {
-  const x = transport() === 'auto' ? resting('eapi') : null;
-  return '现在走' + NAMES[mainLane()] + (x ? '，客户端接口刚才' + WHY[x.why] + '，' + clock(x.until) + ' 后再试' : '');
+function laneText(g) {
+  const x = g.off();
+  return '现在走' + NAMES[g.now()] + (x ? '，客户端接口刚才' + WHY[x.why] + '，' + clock(x.until) + ' 后再试' : '');
 }
-/** 排查信息：走哪条、歇着哪些、最近换过几次。没有账号、歌曲和人的编号 */
-function debugInfo() {
-  resting('eapi');
-  return ['网易云 ' + VERSION + ' · ' + LANES.find((x) => x.value === transport()).label + ' · ' + laneText()]
-    .concat(Object.keys(rest).filter(resting).map((id) => '歇着 ' + id + ' ' + WHY[rest[id].why] + ' 到 ' + clock(rest[id].until)))
-    .concat((nk.store.get('routeLog') || []).map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why]))
+/**
+ * 会员账号用谁：login 沿用登录账号（默认），own 单独扫码登录的那个。
+ * 还没选过的看一眼密钥库：以前扫过码的接着用单独登录，没扫过的沿用
+ */
+async function vipFrom() {
+  const v = nk.store.get('vipFrom'); if (v === 'login' || v === 'own') return hasVipSlot ? v : 'login';
+  if (!hasVipSlot) return 'login';
+  let st; try { st = (await nk.auth.status('vip')).state; } catch (e) { return 'own'; }   // 这次读不出来：照以前的走，不记
+  const from = st === 'ready' || st === 'relogin' ? 'own' : 'login';
+  nk.store.set('vipFrom', from);
+  return from;
+}
+const VIP_FROM = [{ value: 'login', label: '沿用登录账号' }, { value: 'own', label: '单独登录' }];
+/** 排查信息：两个账号各走哪条、歇着哪些、最近换过几次。没有账号、歌曲和人的编号 */
+async function debugInfo() {
+  const part = (g, more) => ['【' + g.name + '】' + more + LANES.find((x) => x.value === g.mode()).label + ' · ' + laneText(g)]
+    .concat(g.rests().map((id) => '歇着 ' + id + ' ' + g.why(id) + ' 到 ' + clock(g.until(id))))
+    .concat(g.log().map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why]));
+  const from = await vipFrom();
+  return ['网易云 ' + VERSION].concat(part(loginLanes, ''), part(playLanes, VIP_FROM.find((x) => x.value === from).label + ' · '))
+    .concat(from === 'own' ? ['单独登录的账号取歌时换没换接口，这里看不到'] : [])
     .concat((nk.store.get('streamLog') || []).map((x) => clock(x.at) + ' 取歌 要' + TIERS[x.want] + ' 给' + TIERS[x.at] + ' ' + x.kbps + 'kbps' + (x.has >= 0 ? ' 这首最高' + TIERS[x.has] : '') + ' fee=' + x.fee + ' ' + NAMES[x.ch])).join('\n');
 }
 /** Beta 插件交过来的登录和设置（用户在 Beta 的设置页点「搬过去」才会来）：这边已经登录了就不动 */
 async function takeOver(d) {
-  if (nk.store.get('transport') == null && (d.transport === 'eapi' || d.transport === 'weapi')) nk.store.set('transport', d.transport);
+  if (nk.store.get('transport') == null && laneMode(d.transport) !== 'auto') { loginLanes.setMode(d.transport); if (playLanes.mode() === 'auto') playLanes.setMode(d.transport); }
   if (nk.store.get('allowTrial') == null && typeof d.allowTrial === 'boolean') nk.store.set('allowTrial', d.allowTrial);
   const had = loggedIn();
   if (!had) { if (!d.cookie) return { ok: true, login: 'none' }; saveCookie(d.cookie); }
@@ -676,17 +713,23 @@ nk.register({
   async stream(id, quality) {
     const r = await fetchStream(id, quality);
     if (r.item) return r.item;
-    if (r.trial && nk.store.get('allowTrial') === true) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP' });
-    return r.vip ? { error: r.error, restriction: 'vip' } : { error: r.error };
+    if (!r.vip) return { error: r.error };
+    // vip 是交给 resolvePlayback 的：会员账号用谁、走哪条。restriction 会让本体去找单独登录的账号；沿用时没有可放的就不写，试听的照写，本体靠它知道这不是整首
+    const from = await vipFrom(), vip = Object.assign({ from }, playLanes.hint());
+    if (r.trial && nk.store.get('allowTrial') === true) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP', vip });
+    return from === 'own' ? { error: r.error, restriction: 'vip', vip } : { error: r.error };
   },
-  /** 主账号因为会员限制放不了时，本体拿「会员播放账号」的凭证来取一次在线播放地址；读不到、也不碰主账号 */
+  /** 登录账号因为会员限制放不了时，本体拿单独登录的会员账号来取一次在线播放地址；读不到、也不碰登录账号。选了沿用就不取 */
   async resolvePlayback(id, quality, primary, ctx) {
+    const vip = (primary && primary.vip) || {};
+    if (vip.from === 'login') return null;
     const ck = authCookie(ctx && ctx.credential && ctx.credential.cookie);
     if (!ck) return { status: 'relogin' };
     const own = { cookie: ck };
+    vipLanes.adopt(vip);
     try {
       const r = await fetchStream(id, quality, own);
-      if (r.item) return Object.assign({ status: 'ok', badge: '会员播放账号' }, r.item);
+      if (r.item) return Object.assign({ status: 'ok', badge: '会员账号' }, r.item);
       const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true, cookie: ck })).j;
       return [200, 301].includes(codeOf(j)) && !j.profile ? { status: 'relogin' } : null;
     } catch (e) { return { status: 'temporaryError' }; }
@@ -1127,7 +1170,7 @@ nk.register({
     const own = ctx && ctx.slot ? { cookie: '' } : {};
     const { j, ch } = await call('login/qrcode/unikey', { type: 1 }, Object.assign({ ok: (x) => !!x.unikey, app: { data: { type: 3 } } }, own));
     if (!j.unikey) throw new Error('获取二维码失败');
-    return { text: 'https://music.163.com/login?codekey=' + j.unikey, key: ch + '|' + j.unikey, hint: own.cookie === undefined ? '用网易云音乐 App 扫码，并在手机上确认' : '用会员账号的网易云音乐 App 扫码，只用来在线播放，不影响主账号' };
+    return { text: 'https://music.163.com/login?codekey=' + j.unikey, key: ch + '|' + j.unikey, hint: own.cookie === undefined ? '用网易云音乐 App 扫码，并在手机上确认' : '用会员账号的网易云音乐 App 扫码，只用来在线播放，不影响登录账号' };
   },
   async loginCheck(key, ctx) {
     const slot = !!(ctx && ctx.slot), m = /^(eapi|weapi)\|(.+)$/.exec(String(key)) || [null, 'weapi', String(key)];
@@ -1144,7 +1187,7 @@ nk.register({
       }
       default:
         // 要额外验证之类：这条先歇着，刷新出来的二维码会走另一条
-        if (transport() === 'auto') restFor(m[1], 'login/qrcode/unikey', 'reply');
+        { const g = slot ? vipLanes : loginLanes; if (g.mode() === 'auto') g.restFor(m[1], 'login/qrcode/unikey', 'reply'); }
         throw new Error((j.message || j.msg || '网易云没有让这次登录通过') + '（' + codeOf(j) + '）');
     }
   },
@@ -1158,46 +1201,49 @@ nk.register({
   async verifyCredentials() { try { return (await me()) ? { ok: true } : { ok: false, reason: 'expired' }; } catch (e) { return { ok: false, reason: 'network' }; } },
 
   // ---------- 设置 ----------
-  // 设置 → 播放 里的几行；「正在用」按 routeNow 显示，自动时才有
-  settings: [
-    { section: 'play', key: 'transport', type: 'select', title: '接口', default: 'auto', options: LANES },
-    { section: 'play', key: 'laneApp', type: 'action', title: '正在用', button: NAMES.eapi, action: 'showLane', when: { transport: 'auto', routeNow: 'eapi' } },
-    { section: 'play', key: 'laneWeb', type: 'action', title: '正在用', button: NAMES.weapi, action: 'showLane', when: { transport: 'auto', routeNow: 'weapi' } },
+  // 有自己的设置页时，设置 → 播放 里只留一个入口，选项都在那一页；没有系统密钥库的设备打不开那一页，选项就直接放在这里
+  settings: hasVipSlot ? [{ section: 'play', key: 'accounts', type: 'action', title: '账号和接口', button: '管理', action: 'openPage' }] : [
+    { section: 'play', key: 'transport', type: 'select', title: '登录账号接口', default: 'auto', options: LANES },
+    { section: 'play', key: 'playTransport', type: 'select', title: '会员账号接口', default: 'auto', options: LANES },
     { section: 'play', key: 'allowTrial', type: 'switch', title: '会员歌放试听片段', default: false },
-  ].concat(hasVipSlot ? [{ section: 'play', key: 'vipSession', type: 'action', title: '会员播放账号', button: '管理', action: 'openPage' }] : []),
-  /** 插件自己的设置页（插件详情 → 打开设置页） */
+    { section: 'play', key: 'lanes', type: 'action', title: '排查信息', button: '复制', action: 'copyInfo' },
+  ],
+  /** 插件自己的设置页（设置 → 播放 → 账号和接口，或者 插件详情 → 打开设置页）：两个账号各一块 */
   async render() {
-    const col = (...children) => ({ type: 'card', gap: 10, children });
-    const kids = [col(
-      { type: 'select', label: '接口', value: transport(), options: LANES, action: 'setTransport' },
-      { type: 'text', text: laneText(), tone: 'sub', size: 13 },
-      { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') === true, action: 'setAllowTrial' },
-      { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
-    )];
-    if (hasVipSlot) {
+    const card = (title, ...children) => ({ type: 'card', gap: 10, children: [{ type: 'text', text: title, weight: 700, size: 16 }, ...children] });
+    const lane = (g, action) => [{ type: 'select', label: '接口', value: g.mode(), options: LANES, action }, { type: 'text', text: laneText(g), tone: 'sub', size: 13 }];
+    const from = await vipFrom(), who = [];
+    if (hasVipSlot) who.push({ type: 'select', label: '账号', value: from, options: VIP_FROM, action: 'setVipFrom' });
+    if (from === 'own') {
       let st = 'empty'; try { st = (await nk.auth.status('vip')).state; } catch (e) { /* 当没登录 */ }
       const buttons = [{ type: 'button', text: st === 'ready' ? '换一个账号' : '扫码登录', primary: st !== 'ready', action: 'vipSignIn' }];
       if (st === 'ready' || st === 'relogin') buttons.push({ type: 'button', text: '移除', action: 'vipRemove' });
-      kids.push(col(
-        { type: 'text', text: '会员播放账号', weight: 700, size: 16 },
+      who.push(
         { type: 'text', text: { ready: '已登录', relogin: '登录已失效，要重新扫码' }[st] || '未登录', tone: st === 'relogin' ? 'bad' : 'sub', size: 13 },
         { type: 'row', gap: 8, children: buttons },
-      ));
+      );
     }
-    return { type: 'column', gap: 12, children: kids };
+    return { type: 'column', gap: 12, children: [
+      card('登录账号', { type: 'text', text: loggedIn() ? '已登录' : '未登录', tone: 'sub', size: 13 }, ...lane(loginLanes, 'setTransport')),
+      card('会员账号', ...who, ...lane(playLanes, 'setPlayTransport'), { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') === true, action: 'setAllowTrial' }),
+      { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
+    ] };
   },
   async onAction(action, payload) {
     const v = (payload || {}).value;
     switch (action) {
-      case 'setTransport': nk.store.set('transport', LANES.some((x) => x.value === v) ? v : 'auto'); noteLane(); return { refresh: true };
+      case 'setTransport': loginLanes.setMode(v); return { refresh: true };
+      case 'setPlayTransport': playLanes.setMode(v); return { refresh: true };
+      // 切回沿用时，单独登录过的先留着，换回来不用重新扫码
+      case 'setVipFrom': nk.store.set('vipFrom', v === 'own' ? 'own' : 'login'); return { refresh: true };
       case 'setAllowTrial': nk.store.set('allowTrial', !!v); return { refresh: true };
-      case 'showLane': return { toast: laneText() };
       case 'openPage': return { open: 'plugin:netease' };
-      case 'copyInfo': nk.ui.copy(debugInfo()); return { toast: '已复制' };
+      case 'copyInfo': nk.ui.copy(await debugInfo()); return { toast: '已复制' };
       case 'vipSignIn': return nk.auth.open({ slot: 'vip', mode: 'qr' });
       case 'vipRemove': return nk.auth.remove('vip');
       default: return null;
     }
   },
 });
-try { noteLane(); } catch (e) { /* 只影响设置里显示正在用哪条 */ }
+// 2.3 之前两个账号共用一个接口设置：第一次打开时把选过的抄给会员账号，之后各管各的
+try { if (nk.store.get('playTransport') == null) playLanes.setMode(loginLanes.mode()); } catch (e) { /* 当自动 */ }
