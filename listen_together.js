@@ -681,7 +681,7 @@ function lookup(S, x) {
   Promise.race([nk.player.matchTrack(q), late]).then((r) => {
     f.level = r && r.level;
     if (r && r.track && (r.level === 'same' || r.level === 'sure')) { f.track = r.track; f.via = r.via; }
-    else f.why = r && r.level === 'maybe' ? '只找到别的版本' : (r && r.message) || '本机的音源里没有这首';
+    else f.why = r && r.level === 'maybe' ? '只找到别的版本' : (r && r.message ? r.message + '，别的音源里也没找到' : '装着的音源里都没有');
   }, (e) => { f.why = String((e && e.message) || e); }).then(() => {
     clearTimeout(t); f.busy = false; f.at = Date.now(); if (self !== S) return;
     jot('找歌 ' + title(x) + ' ' + (f.track ? f.level + ' ' + (f.via || '本地') : '没找到 ' + f.why));
@@ -1003,7 +1003,7 @@ async function align(S) {
   const s = lite();
   if (!f.track) {
     // 放不了：不出声，等下一首；播放列表照样指到这首
-    S.fail = title(x) + (f.why || '本机放不了');
+    S.fail = title(x) + '本机放不了' + (f.why ? '：' + f.why : '');
     if (S.at !== w.k || S.dirty) { S.dirty = false; S.run = false; const r = await drive(S, { op: 'replace', tracks: tracks(), index: w.i, position: 0, mode, play: false }); if (self !== S) return; remirror(S, list, r); S.at = w.k; S.index = w.i; return; }
     return quiet();
   }

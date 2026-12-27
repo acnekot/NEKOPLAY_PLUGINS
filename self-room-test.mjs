@@ -74,7 +74,7 @@ tests['两个人同时改列表：都留下'] = async () => {
 tests['本机放不了、只有别的版本：不出声，等下一首自动接上'] = async () => {
   const { clock, room, A, B } = await setup({ b: { has: (p, t) => t.title !== '歌501', maybe: ['歌501'] } });
   await clock.run(60_000 - at(room).pos + 5000); assert.equal(at(room).title, '歌501'); same(A, room, '甲照常放'); assert.equal(heard(B).playing, false); assert.equal(heard(B).title, '歌501');
-  assert.match(B.text(), /「歌501」只找到别的版本，等下一首/); const loads = B.player.loads; await clock.run(20_000); assert.equal(B.player.loads, loads, '不反复试'); assert.ok(at(room).playing, '不影响别人');
+  assert.match(B.text(), /「歌501」本机放不了：只找到别的版本，等下一首/); const loads = B.player.loads; await clock.run(20_000); assert.equal(B.player.loads, loads, '不反复试'); assert.ok(at(room).playing, '不影响别人');
   await clock.run(40_000); same(B, room, '下一首接上'); assert.doesNotMatch(B.text(), /等下一首/);
   B.has = () => true; A.player.load(1, true); await clock.run(6000); assert.equal(heard(B).playing, false); await B.act('again'); await clock.run(4000); same(B, room, '再找一次找到了');
 };
