@@ -256,6 +256,27 @@ const tests = {
     assert.equal(sent(log).length, 2);
     const t = load({ ...me, '/msg/private/send': { code: -462 } }); await assert.rejects(t.s.shareMessage('2002', 'song', '1'), /风控/); assert.equal(sent(t.log).length, 1, '出错也只发一次');
   },
+  async 私信_发图片() {
+    const sent = (l) => l.filter((x) => x.path === '/msg/private/send'), S = '/msg/private/send';
+    const alloc = { '/nos/token/alloc': { code: 200, result: { objectKey: 'key/1', token: 'tk', docId: '109951170000000001' } }, 'nosup-hz1.127.net/yyimgs/key/1': { code: 200 } };
+    const { s, log } = load({ ...me, ...alloc, [S]: { code: 200, sendblacklist: [] } });
+    const up = plain(await s.uploadImage({ base64: 'AAAA', w: 900, h: 1200 }));
+    assert.deepEqual(up, { doc: '109951170000000001', w: 900, h: 1200 }); assert.equal(sent(log).length, 0, '上传时什么都没发');
+    await s.sendImage('2002', up);
+    assert.equal(sent(log).length, 1); assert.equal(sent(log)[0].channel, 'eapi'); assert.deepEqual([sent(log)[0].data.type, sent(log)[0].data.userIds], ['pic', '[2002]']);
+    assert.deepEqual(JSON.parse(sent(log)[0].data.picinfo), { picIdStr: '109951170000000001', width: 900, height: 1200, format: 'jpg', type: 0 });
+    for (const a of [['1001', up], ['2002,3', up], ['2002', null], ['2002', { doc: 'x', w: 1, h: 1 }]]) await assert.rejects(s.sendImage(...a));
+    for (const a of [null, { base64: '', w: 1, h: 1 }, { base64: 'AAAA', w: 0, h: 1 }]) await assert.rejects(s.uploadImage(a), /读不了/);
+    assert.equal(sent(log).length, 1);
+    for (const r of [{ code: 200, result: {} }, { code: 200, result: { objectKey: 'k', token: 't' } }]) {
+      const t = load({ ...me, '/nos/token/alloc': r, [S]: { code: 200 } }); await assert.rejects(t.s.uploadImage({ base64: 'AAAA', w: 1, h: 1 })); assert.equal(sent(t.log).length, 0);
+    }
+    const t2 = load({ ...me, ...alloc, 'nosup-hz1.127.net/yyimgs/key/1': { __status: 403 }, [S]: { code: 200 } });
+    await assert.rejects(t2.s.uploadImage({ base64: 'AAAA', w: 1, h: 1 }), /403/); assert.deepEqual([t2.log.filter((x) => x.path.startsWith('nosup')).length, sent(t2.log).length], [1, 0], '上传也只试一次');
+    for (const [reply, why] of [[{ code: -462 }, /风控/], [{ code: 200, sendblacklist: [2002] }, /不接收/], [{ code: 400, message: '图片不合规' }, /图片不合规（400）/]]) {
+      const t = load({ ...me, [S]: reply }); await assert.rejects(t.s.sendImage('2002', up), why); assert.equal(sent(t.log).length, 1, '出错也只发一次');
+    }
+  },
   async 私信_视频地址() {
     const { s } = load({ ...me, '/cloudvideo/playurl': { code: 200, urls: [{ url: 'http://vodkgeyttp8.vod.126.net/a.mp4' }] }, '/mlog/video/convert/id': { code: 200, data: { vid: 'V9' } } });
     assert.equal(await s.messageVideo('video:ABC'), 'https://vodkgeyttp8.vod.126.net/a.mp4'); assert.equal(await s.messageVideo('mlog:a1x'), 'https://vodkgeyttp8.vod.126.net/a.mp4');
@@ -281,5 +302,5 @@ const tests = {
   },
 };
 // Beta 停更了，后来加的只在正式版里
-const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_另一种卡片格式', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址'];
+const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_另一种卡片格式', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址', '私信_发图片'];
 for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { if (plugin !== 'netease.js' && ONLY_NEW.includes(name)) continue; await fn(); console.log('ok', plugin, name); }
