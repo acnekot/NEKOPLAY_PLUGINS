@@ -317,6 +317,22 @@ const tests = {
     const t = load(SERVER, { store: { cookie: null } }); await t.s.resolvePlayback('5', 1, p, cred); assert.deepEqual(t.chs(), ['weapi'], '不用再等一次超时');
     const none = load(SERVER); await none.s.resolvePlayback('5', 1, null, cred); assert.deepEqual(none.chs(), ['eapi'], '老本体或没带的，当自动');
   },
+  async '单独登录：登录账号给的完整但音质偏低，播放时换会员账号取更好的；没有更好的就放手上这份'() {
+    const path = 'song/enhance/player/url/v1', cred = { credential: { cookie: 'MUSIC_U=vip9' }, slot: 'vip' }, own = { store: { vipFrom: 'own' } };
+    const give = (level, br, type = 'mp3') => ok({ data: [{ url: 'http://m/' + level + '.' + type, type, br, level, fee: 8 }] }), low = give('standard', 128000), flac = give('lossless', 999000, 'flac');
+    const a = load({ ...SERVER, [path]: low }, own), p = plain(await a.s.stream('5', 3));
+    assert.deepEqual([p.url, p.level, p.restriction, p.vip.from, p.error], ['https://m/standard.mp3', 'standard', 'quality', 'own', undefined], '地址照给，借不到也能放');
+    const b = load({ ...SERVER, [path]: flac }), r = plain(await b.s.resolvePlayback('5', 3, p, cred)); assert.deepEqual([r.status, r.level, r.badge], ['ok', 'lossless', '会员账号']); assert.equal(b.log[0].data.header.MUSIC_U, 'vip9');
+    for (const same of [low, trialOnly()]) assert.equal(await load({ ...SERVER, [path]: same }).s.resolvePlayback('5', 3, p, cred), null, '不比手上的好就不用');
+    assert.equal((await load({ ...SERVER, [path]: low, 'w/nuser/account/get': { code: 301 } }).s.resolvePlayback('5', 3, p, cred)).status, 'relogin', '会员账号失效要认出来');
+    // 沿用登录账号、给够了、这首最高就这一档：都不去找会员账号
+    assert.equal((await load({ ...SERVER, [path]: low }).s.stream('5', 3)).restriction, undefined); assert.equal((await load({ ...SERVER, [path]: flac }, own).s.stream('5', 3)).restriction, undefined);
+    const br = (x) => ({ br: x, size: 1 }), m = load({ ...SERVER, [path]: low, 'v3/song/detail': ok({ songs: [{ ...song, l: br(128000), m: null, h: null, sq: null, hr: null }] }) }, own);
+    await m.s.details(['5']); assert.equal((await m.s.stream('5', 3)).restriction, undefined);
+    // 登录账号没登录，会员账号照样能取歌
+    const out = plain(await load({ ...SERVER, [path]: { code: 301 } }, own).s.stream('5', 0)); assert.deepEqual([out.restriction, out.vip.from, out.error], ['vip', 'own', '请先登录网易云']);
+    function trialOnly() { return ok({ data: [{ url: 'http://m/t.flac', type: 'flac', br: 999000, level: 'lossless', fee: 1, freeTrialInfo: { start: 0 } }] }); }
+  },
   async '设置：设置 → 播放 只留一个入口，选项都在插件自己那一页；没有密钥库的设备直接放在设置里'() {
     const t = load(SERVER), keys = (x) => plain(x.s.settings.map((y) => y.key)); assert.deepEqual(keys(t), ['accounts']); assert.deepEqual(plain(await t.s.onAction('openPage')), { open: 'plugin:netease' });
     const cards = plain(await t.s.render()).children.filter((x) => x.type === 'card'); assert.deepEqual(cards.map((x) => x.children[0].text), ['登录账号', '会员账号']);
