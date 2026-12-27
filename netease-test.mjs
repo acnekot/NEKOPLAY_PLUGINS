@@ -222,14 +222,27 @@ const tests = {
     assert.equal(by[3].open.title, '加入多人一起听'); assert.deepEqual([by[4].album.id, by[4].album.artist], ['5', '丙']);
     assert.deepEqual([by[5].sticker.url, by[5].image, by[5].text], ['https://p1.music.126.net/o.jpg', undefined, '']); assert.equal(by[6].text, '[评论] 这首真好');
   },
+  async 私信_另一种卡片格式() {
+    const m = (id, msg) => ({ id, fromUser: you, toUser: myself, time: 1000 + id, msg: JSON.stringify(msg) });
+    const res = (o) => ({ cover: 'http://p1.music.126.net/r.jpg', mainTitle: { title: '加入一起听', tag: '' }, subTitle: { title: '', tag: '' }, resId: '0', resType: 1030, text: { atBody: '', textBody: '一起听歌吧' }, uiconfig: {}, ...o });
+    const { s } = load({ ...me, '/msg/private/history': { code: 200, more: false, msgs: [
+      m(1, res({ nativeUrl: 'orpheus://nm/play/listenTogether?roomId=room_42&inviterId=2002' })), m(2, { type: 47, content: JSON.stringify(res({ nativeUrl: 'orpheus://open?url1=' + encodeURIComponent('orpheus://nm/play/listenTogether?roomId=room_42&inviterId=2002') })) }),
+      m(3, { type: 2, resCard: res({ mainTitle: { title: '加入多人一起听' }, nativeUrl: 'orpheus://nm/multiListenTogether/joinRoom?roomId=room_43&inviterId=2002' }) }),
+      m(4, { type: 2, resCard: res({ resType: 0, mainTitle: { title: '开车听' }, subTitle: { title: 'by 丙' }, nativeUrl: 'orpheus://playlist/77' }) }),
+    ] } });
+    const by = Object.fromEntries(plain(await s.messages('2002', 0, 30)).items.map((x) => [x.id, x]));
+    for (const i of [1, 2]) assert.deepEqual([by[i].open.value, by[i].open.title, by[i].open.cover, by[i].text], ['https://st.music.163.com/listen-together/share/?songId=&roomId=room_42&inviterId=2002', '加入一起听', 'https://p1.music.126.net/r.jpg', '一起听歌吧'], '第 ' + i + ' 条');
+    assert.deepEqual([by[3].open.title, by[3].open.value], ['加入多人一起听', ''], '多人房间是另一套，不给进房'); assert.deepEqual([by[4].playlist.id, by[4].playlist.name, by[4].playlist.creator], ['77', '开车听', '丙']);
+  },
   async 私信_发邀请卡片() {
     const P = '/listen/together/invite/message/send', sent = (l) => l.filter((x) => x.path === P);
     const { s, log } = load({ ...me, [P]: { code: 200, data: { result: true } } });
     await s.sendCard('2002', { type: 'together', roomId: 'room_42' });
     assert.equal(sent(log).length, 1); assert.equal(sent(log)[0].channel, 'eapi'); assert.deepEqual([sent(log)[0].data.roomId, sent(log)[0].data.acceptorId], ['room_42', '2002']);
     for (const a of [['2002', { type: 'x', roomId: 'room_42' }], ['2002', { type: 'together', roomId: 'a b' }], ['2002', null], ['1001', { type: 'together', roomId: 'room_42' }], ['2002,3', { type: 'together', roomId: 'room_42' }]]) await assert.rejects(s.sendCard(...a));
-    assert.equal(sent(log).length, 1);
-    for (const [reply, why] of [[{ code: -462 }, /风控/], [{ code: 400, message: '房间不存在' }, /房间不存在（400）/], [{ code: 200, data: { result: false } }, /没有发出/]]) {
+    assert.equal(sent(log).length, 1); assert.equal(sent(log)[0].data.ltType, undefined, '不知道房间类型就不带');
+    await s.sendCard('2002', { type: 'together', roomId: 'room_42', ltType: 1 }); assert.equal(sent(log)[1].data.ltType, '1', '官方客户端是字符串');
+    for (const [reply, why] of [[{ code: -462 }, /风控/], [{ code: 400, message: '房间不存在' }, /房间不存在（400）/], [{ code: 200, data: { result: false } }, /没有发出/], [{ code: 200, data: {} }, /没说发没发成/]]) {
       const t = load({ ...me, [P]: reply }); await assert.rejects(t.s.sendCard('2002', { type: 'together', roomId: 'room_42' }), why);
       assert.deepEqual([sent(t.log).length, t.log.filter((l) => l.path === '/msg/private/send').length], [1, 0], '出错只试一次，也不改发别的');
     }
@@ -268,5 +281,5 @@ const tests = {
   },
 };
 // Beta 停更了，后来加的只在正式版里
-const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址'];
+const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_另一种卡片格式', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址'];
 for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { if (plugin !== 'netease.js' && ONLY_NEW.includes(name)) continue; await fn(); console.log('ok', plugin, name); }

@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.1.0
+// @version 2.1.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -472,7 +472,7 @@ function dmTarget(u) {
 }
 /** 上面一段字、下面一张小卡片的那种消息（共享歌单通知、活动）：{ link } 或能在应用里打开的 { playlist } 等 */
 function dmNotice(m) {
-  const o = dmPart(m, /^(promotionurl|generalmsg|link|linkinfo|card|activity|notice(info|msg)?)$/i); if (!o) return null;
+  const o = dmPart(m, /^(promotionurl|generalmsg|link|linkinfo|card|activity|notice(info|msg)?)$/i) || dmRes(m); if (!o) return null;
   const title = dmStr(o, 'title', 'name', 'linkTitle', 'text'), cover = dmUrl(dmStr(o, 'coverUrl', 'cover', 'picUrl', 'imgUrl', 'imageUrl', 'icon'));
   const sub = [dmStr(o, 'subTitle', 'subtitle', 'desc', 'text')].filter((x) => x !== title)[0] || '';
   const at = ['nativeUrl', 'url', 'webUrl', 'linkUrl', 'targetUrl', 'jumpUrl', 'actionUrl'].map((k) => String(o[k] || ''));
@@ -491,14 +491,19 @@ function dmShape(m) {
     : typeof v === 'string' ? (/^https?:/i.test(v) ? 'url' : /^orpheus:/i.test(v) ? 'orpheus' : /^\s*[{[]/.test(v) && dmObj(v) ? 'json' + kind(dmObj(v), d + 1) : v ? 'string' : '""') : typeof v);
   return ('type=' + (/^\d+$/.test(String(m.type)) ? m.type : typeof m.type) + ' ' + kind(m, 0)).slice(0, 1500);
 }
+/** 官方的另一种卡片：大标题、小标题各是一个对象，点开的地址在 nativeUrl，resType 1030 是一起听。可能是消息本身，也可能包在里面一层 */
+function dmRes(m) {
+  const o = [m].concat(Object.keys(m).map((k) => dmObj(m[k]))).find((x) => x && dmObj(x.mainTitle) && (x.nativeUrl || x.resType));
+  return o ? { title: dmStr(dmObj(o.mainTitle), 'title'), subTitle: dmStr(dmObj(o.subTitle), 'title'), cover: o.cover, nativeUrl: o.nativeUrl, together: Number(o.resType) === 1030, say: dmStr(dmObj(o.text), 'textBody') } : null;
+}
 /** 一条私信的内容（接口给的是一段 JSON 文本）→ { text, emojis?, debug?, 加上 song / playlist / album / artist / radio / mv / video / image / sticker / link / open 里的一样 } */
 function dmBody(raw) {
   const m = dmObj(raw) || { type: 6, msg: raw == null ? '' : String(raw) };
-  const gen = dmObj(m.generalMsg) || {}, out = { text: dmStr(m, 'msg', 'text', 'content') || dmStr(gen, 'inboxBriefContent', 'noticeMsg') };
+  const res = dmRes(m), gen = dmObj(m.generalMsg) || res || {}, out = { text: res ? res.say : dmStr(m, 'msg', 'text', 'content') || dmStr(gen, 'inboxBriefContent', 'noticeMsg') };
   const s = dmNamed(m, 'song'), p = dmNamed(m, 'playlist'), a = dmNamed(m, 'album'), ar = dmNamed(m, 'artist'), mv = dmNamed(m, 'mv') || dmNamed(m, 'mvInfo');
   const pro = dmObj(m.program) || dmObj(m.djProgram) || dmObj(m.dj), dj = dmNamed(m, 'djRadio') || dmNamed(m, 'radio') || dmNamed(m, 'djradio') || dmNamed(m, 'dj'), to = dmInvite(m);
   // 官方的邀请卡片：type 23，上面一句话，下面头像加「加入一起听」。认不出房间号的也画成卡片，只是没有进房
-  const card = Number(m.type) === 23 && /一起听/.test(dmStr(gen, 'title', 'noticeMsg')) || m.bizChannel === 'listen_together_private';
+  const card = Number(m.type) === 23 && /一起听/.test(dmStr(gen, 'title', 'noticeMsg')) || m.bizChannel === 'listen_together_private' || !!(res && res.together);
   if (to || card) out.open = { plugin: TOGETHER_PEER, action: 'join', name: '一起听', title: dmStr(gen, 'title') || '一起听邀请', button: '进房', value: to, cover: dmUrl(gen.cover) };
   else if (s) out.song = song(s);
   else if (p) out.playlist = plOf(p);
@@ -960,13 +965,16 @@ nk.register({
   },
   /**
    * 发一张一起听的邀请卡片，和官方 App 里邀请好友是同一个接口，文字和头像由网易云自己填。
-   * 公开的开源客户端（Hydrogen-Music、b-music、yunting 等）都是这两个参数：房间号、对方的用户号
+   * 参数是房间号、对方的用户号，知道房间类型（房间信息里的 ltType）时一起带上，和官方安卓客户端一样；发没发成看 data.result
    */
   async sendCard(id, card) {
     const room = String((card || {}).roomId || '');
     if (!card || card.type !== 'together' || !/^[\w-]{4,80}$/.test(room)) throw new Error('这张卡片发不了');
-    const j = await dmOnce(id, 'listen/together/invite/message/send', (to) => ({ roomId: room, acceptorId: to }));
-    if (j.data === false || (j.data && j.data.result === false)) throw new Error((j.data && j.data.message) || j.message || '网易云没有发出这张卡片');
+    const kind = /^\d{1,6}$/.test(String(card.ltType)) ? { ltType: String(card.ltType) } : {};
+    const j = await dmOnce(id, 'listen/together/invite/message/send', (to) => Object.assign({ roomId: room, acceptorId: to }, kind));
+    const r = dmObj(j.data) ? j.data.result : j.data;
+    if (r === false) throw new Error((j.data && j.data.message) || j.message || '网易云没有发出这张卡片，可以改成发文字');
+    if (r !== true) throw new Error('网易云没说发没发成，先看看和对方的对话');
     return true;
   },
   /** 视频消息的播放地址；没有返回 null */

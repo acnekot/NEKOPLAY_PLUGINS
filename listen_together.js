@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.4.0
+// @version 0.4.1
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
@@ -25,7 +25,7 @@
 
 if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -137,7 +137,7 @@ function readRoom(d) {
   const inRoom = pick(d, 'inRoom', 'inroom');
   return {
     roomId: String(pick(r, 'roomId', 'id') || ''), creator: String(pick(r, 'creatorId', 'creatorUid', 'ownerId') || ''),
-    inRoom: inRoom === undefined ? null : !!inRoom,
+    inRoom: inRoom === undefined ? null : !!inRoom, ltType: pick(r, 'ltType'),
     users: Array.isArray(users) ? users.map(obj).filter(Boolean).map((u) => ({ uid: String(pick(u, 'userId', 'uid', 'id') || ''), name: String(pick(u, 'nickname', 'nickName', 'name') || ''), avatar: String(pick(u, 'avatarUrl', 'avatar') || '') })) : null,
   };
 }
@@ -257,6 +257,7 @@ async function create() {
   const r = readRoom(await call('create'));
   if (!r.roomId) throw new Error('网易云没有给出房间号');
   openRoom('host', r.roomId, me.uid, me.uid);
+  room.ltType = r.ltType;
   room.users = r.users || [];
   await run({ op: 'openQueue', from: 'current' });   // 照着现在的列表开，声音不断
   await tick();
@@ -290,8 +291,12 @@ async function invite() {
   if (!room || inviting) return {};
   inviting = true;
   try {
+    const now = room;
+    // 官方邀请要带房间类型：开房时给过就用那个，重开应用后没有就再问一次，问不到就不带
+    if (now.ltType === undefined) { try { const s = readRoom(await call('status')); if (s.roomId === now.roomId) now.ltType = s.ltType; } catch (e) { /* 不影响邀请 */ } }
+    if (room !== now) return { toast: '房间已经结束了' };
     const r = await nk.messages.compose({ source: via, title: '私信邀请', text: '来和我一起听歌，点开就能进房：' + inviteUrl(),
-      card: { type: 'together', roomId: room.roomId }, cardText: '我的耳机分你一半，和我一起听歌吧~' });
+      card: Object.assign({ type: 'together', roomId: now.roomId }, now.ltType === undefined ? {} : { ltType: now.ltType }), cardText: '我的耳机分你一半，和我一起听歌吧~' });
     if (r.ok) return { toast: '邀请已经发给' + (r.name ? ' ' + r.name : '对方') };
     return r.reason === 'cancelled' ? {} : { toast: r.message || '邀请没有发出去' };
   } finally { inviting = false; }
