@@ -1059,15 +1059,17 @@ async function align(S) {
     S.run = true; S.startAt = Date.now(); await drive(S, { op: 'play' }); S.quiet = Date.now() + 1200; return;
   }
   S.run = true;
-  if (w.wait) { await quiet(); await drive(S, { op: 'seek', position: 0 }); return later(S, w.wait); }
+  // 换歌的空档、说好一会儿再开始的：停下等。对时差了一点（房间那边的时刻看着像还没到）不算，接着放
+  const early = w.wait || 0;
+  if (early && (!w.pos || early > 1500)) { await quiet(); await drive(S, { op: 'seek', position: Math.round(w.pos) }); return later(S, early); }
   // 都在放：差得多才拉回来，太频繁会卡。快照里的进度平均旧 0.1 秒
-  const now = Date.now(), drift = off + 100, fresh = S.fixes === 0 && now - S.startAt < 6000;
+  const now = Date.now(), drift = off + early + 100, fresh = S.fixes === 0 && now - S.startAt < 6000;
   S.drift = Math.round(drift);
   if (now - S.startAt < 1500 || now - S.fixAt < (fresh ? 0 : FIX_GAP) || Math.abs(drift) <= (fresh ? TOL_FRESH : S.fixes > 3 ? TOL * 2 : TOL)) return;
   // 每次拖进度都会慢一点：慢了多少记着，下次多拖一点
   if (S.fixes > 0 && Math.abs(drift) < 3000) S.lag = Math.max(0, Math.min(2500, S.lag - drift / 2));
   S.fixAt = now; S.fixes++; jot('对齐 ' + S.drift);
-  await drive(S, { op: 'seek', position: Math.round(Math.max(0, w.pos + S.lag)) }); S.quiet = Date.now() + 1200;
+  await drive(S, { op: 'seek', position: Math.round(Math.max(0, w.pos - early + S.lag)) }); S.quiet = Date.now() + 1200;
 }
 async function wakeSelf(S, e) {
   jot(e.type === 'network' ? '网络 ' + (e.online ? e.kind : e.blocked ? '被系统断开' : '断开') : e.type === 'foreground' ? '回到前台' : '进后台');

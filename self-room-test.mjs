@@ -140,6 +140,13 @@ tests['切回自己的列表：房间照走，回来接上；点别的列表也�
   B.player.pick([{ ...track(660), id: '@qqmusic:660' }], 0); await clock.run(3000); assert.equal(heard(B).title, '歌660'); assert.ok(!room.list.some((x) => x.title === '歌660'), '在别处点歌回到自己的列表'); same(A, room, '甲不受影响');
   B.player.use(true); await clock.run(4000); await B.act('leave'); await clock.run(500); assert.equal(B.player.slot, null); assert.equal(heard(B).title, '歌660'); assert.equal(B.clock.q.filter((t) => B.timers.has(t.id)).length, 0, '退出后不留定时器'); assert.match(A.text(), /等朋友进来/);
 };
+tests['对时差一点：别人动了进度，不会先跳回开头、也不会断一下'] = async () => {
+  for (const off of [-3, -120, -300, 250]) {
+    const { clock, room, A, B } = await setup(); await clock.run(10_000); A.skew += off; const seeks = A.player.seeks; B.player.seek(45_000); let gaps = 0, low = 1e9;
+    for (let i = 0; i < 40; i++) { await clock.run(50); if (A.player.seeks > seeks) low = Math.min(low, A.player.position); if (!A.player.playing) gaps++; }
+    assert.ok(low > 44_000, off + '：跳到过 ' + low); assert.equal(gaps, 0, off + '：断了'); same(A, room, '差 ' + off);
+  }
+};
 tests['重开应用回到房间；房主重开还是房主；停用就离开'] = async () => {
   const { clock, relay, room, A, B } = await setup(); for (const c of [...A.conns]) c.lose(1006); A.restart(); assert.match(A.text(), /回到上次的房间/); await clock.run(20_000); assert.ok(at(room).playing);
   assert.match((await A.act('resume', undefined, { kind: 'self' })).toast, /回到房间/); await clock.run(6000); same(A, room, '回来'); assert.match(A.text(), /结束房间/); B.life('disable'); await clock.run(1000); assert.equal(room.members().length, 1);
