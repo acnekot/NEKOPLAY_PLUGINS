@@ -3,7 +3,7 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.12.0
+// @version 1.13.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -16,6 +16,7 @@
 // @details 歌单广场、新碟新歌、排行榜、电台、MV 精选，相似推荐
 // @details 评论 / 楼中楼 / 点赞 / 发表
 // @details 登录后同步歌单、喜欢、收藏和云盘；改自己歌单的名称、简介、封面和曲目顺序
+// @details 会员歌能放整首就放整首，放不了整首时放试听片段；试听不会缓存，也不能下载
 // @details 会员账号默认沿用登录账号；也可以单独扫码登录另一个自己的号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库（设置 → 播放 → 账号）
 // @details 个人主页和会员标识、关注与粉丝、听歌排行与播放上报
 // @details 尝鲜：账号最近播放、看私信（只能看，回复要到 QQ 音乐 App），在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY
@@ -26,7 +27,7 @@
 // 接口说明见本体仓库 docs/plugin-api.md。协议笔记见本体仓库 docs/qq-protocol.md（只记事实，不含第三方代码）。
 // 登录后才有的功能是照公开资料里的接口事实写的，没有用真账号核对过：返回对不上时按「没有」处理或报错，不编数据。
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg', GATE_SIGNED = 'https://u.y.qq.com/cgi-bin/musics.fcg';
 const CDN = 'https://isure.stream.qqmusic.qq.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -896,19 +897,21 @@ nk.register({
 
   // ---------- 播放地址：从想要的音质往下试，整首拿不到时放试听 ----------
   async stream(mid, quality) {
-    const full = await fullStream(mid, quality), own = vipFrom() === 'own';
+    const full = await fullStream(mid, quality), from = vipFrom(), own = from === 'own';
     noteStream(quality, full);
     // restriction 会让本体去找单独登录的会员账号：vip 是放不了，quality 是完整但音质偏低。沿用时不写
     if (full) return own && LEVELS.indexOf(full.level) < topOf(mid, quality) ? Object.assign(full, { restriction: 'quality' }) : full;
     const need = own && (vip[mid] || !cred()) ? { restriction: 'vip' } : {};
-    if (trials[mid] && nk.store.get('allowTrial') !== false) {
+    // 放不了整首就放试听。一律写 vip：本体靠它不缓存、不下载这一段，单独登录了会员账号时先拿那个号去取整首；沿用时 resolvePlayback 看 from 就不去取
+    if (trials[mid]) {
       const info = await vkey(mid, `RS02${trials[mid]}.mp3`);
-      if (info.purl) return Object.assign({ url: CDN + info.purl, ext: 'mp3', kbps: 128, level: 'standard', trial: true, message: cred() ? '这首是会员/数字专辑歌曲，当前账号权限不足或登录已过期，只能放 1 分钟试听（如已开通会员请重新登录）' : '这首是会员歌曲，未登录只能放 1 分钟试听片段' }, need);
+      if (info.purl) return Object.assign({ url: CDN + info.purl, ext: 'mp3', kbps: 128, level: 'standard', trial: true, message: cred() ? '这首是会员/数字专辑歌曲，当前账号权限不足或登录已过期，只能放 1 分钟试听（如已开通会员请重新登录）' : '这首是会员歌曲，未登录只能放 1 分钟试听片段', restriction: 'vip', vip: { from } });
     }
     return Object.assign({ error: cred() ? '没有可用的播放地址（这首歌需要 QQ 音乐会员或单独购买）' : '这首歌需要登录 QQ 音乐才能播放' }, need);
   },
   /** 登录账号放不了、或者给的音质偏低时，本体在隔离的环境里拿单独登录的会员账号来取一次在线播放地址，按那个号自己的权限；读不到、也不碰登录账号 */
   async resolvePlayback(mid, quality, primary, ctx) {
+    if (primary && primary.vip && primary.vip.from === 'login') return null;
     const c = vipCred(ctx); if (!c) return { status: 'relogin' };
     const least = primary && primary.restriction === 'quality' ? LEVELS.indexOf(primary.level) : -1;
     try {
@@ -1592,7 +1595,6 @@ nk.register({
   // ---------- 设置（设置 → 播放） ----------
   // 有系统密钥库时只留一个入口，选项都在那一页；没有的设备不能单独登录会员账号，选项就直接放在这里
   settings: hasVipSlot ? [{ section: 'play', key: 'accounts', type: 'action', title: '账号', button: '管理', action: 'openPage' }] : [
-    { section: 'play', key: 'allowTrial', type: 'switch', title: '会员歌放试听片段', default: true },
     { section: 'play', key: 'info', type: 'action', title: '排查信息', button: '复制', action: 'copyInfo' },
   ],
   /** 插件自己的设置页（设置 → 播放 → 账号）：登录账号和会员账号各一块 */
@@ -1618,7 +1620,7 @@ nk.register({
     }
     return { type: 'column', gap: 12, children: [
       card('登录账号', ...person(c && { name: c.nick || String(c.id), avatar: c.avatar }, !c ? '未登录' : loginDead ? '登录已失效，要重新登录' : '已登录', !!c && loginDead)),
-      card('会员账号', ...who, { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') !== false, action: 'setAllowTrial' }),
+      ...(who.length ? [card('会员账号', ...who)] : []),
       { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
     ] };
   },
@@ -1627,7 +1629,6 @@ nk.register({
     switch (action) {
       // 切回沿用时，单独登录过的先留着，换回来不用重新扫码
       case 'setVipFrom': nk.store.set('vipFrom', v === 'own' ? 'own' : 'login'); return { refresh: true };
-      case 'setAllowTrial': nk.store.set('allowTrial', !!v); return { refresh: true };
       case 'openPage': return { open: 'plugin:qqmusic' };
       case 'vipSignIn': return nk.auth.open({ slot: 'vip' });
       case 'vipRemove': return nk.auth.remove('vip');

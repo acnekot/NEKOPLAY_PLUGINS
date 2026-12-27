@@ -213,8 +213,8 @@ const tests = {
     const t = load({ ...SERVER, [path]: (r) => (r.ch === 'eapi' ? ok({ data: [{ url: null, fee: 0 }] }) : SERVER[path](r)) });
     assert.equal((await t.s.stream('5', 1)).level, 'higher'); assert.deepEqual(t.chs(), ['eapi', 'eapi', 'weapi']); await t.s.stream('5', 1); assert.deepEqual(t.chs(), ['weapi']);
     const v = load({ [path]: trial }, { store: { vipFrom: 'own' } }); let r = plain(await v.s.stream('5', 2));
-    assert.deepEqual([r.restriction, r.url], ['vip', undefined]); assert.match(r.error, /VIP/);
-    v.kv.allowTrial = true; r = plain(await v.s.stream('5', 2)); assert.deepEqual([r.trial, r.restriction, r.url], [true, 'vip', 'https://m/t.mp3']);
+    assert.deepEqual([r.trial, r.restriction, r.url], [true, 'vip', 'https://m/t.mp3'], '放不了整首就放试听'); assert.match(r.message, /试听/);
+    v.kv.allowTrial = false; r = plain(await v.s.stream('5', 2)); assert.equal(r.trial, true, '以前关过的也一样');
     r = plain(await load({ [path]: ok({ data: [{ url: null, fee: 0 }] }) }).s.stream('5', 0)); assert.equal(r.restriction, undefined, '没版权不算会员限制');
   },
   async '取流：接口答应了却给低一档，再问一次另一条，用更好的那份；之后先走给得好的'() {
@@ -300,7 +300,7 @@ const tests = {
       const t = load(none, st(state)), r = plain(await t.s.stream('5', 0)); assert.equal(t.kv.vipFrom, from, state); assert.equal(r.restriction, from === 'own' ? 'vip' : undefined, state); assert.match(r.error, /VIP/);
     }
     const bad = load(none, { auth: { status: async () => { throw new Error('locked'); } } }); assert.equal((await bad.s.stream('5', 0)).restriction, 'vip'); assert.equal(bad.kv.vipFrom, undefined, '密钥库这次读不出来，不能当成没扫过');
-    const t = load(trial, { store: { allowTrial: true }, ...st('ready') }); let r = plain(await t.s.stream('5', 0)); assert.deepEqual([r.vip.from, r.restriction], ['own', 'vip']);
+    const t = load(trial, st('ready')); let r = plain(await t.s.stream('5', 0)); assert.deepEqual([r.vip.from, r.restriction], ['own', 'vip']);
     assert.match(JSON.stringify(await t.s.render()), /已登录.*换一个账号.*移除/);
     await t.s.onAction('setVipFrom', { value: 'login' }); r = plain(await t.s.stream('5', 0)); assert.deepEqual([r.vip.from, r.restriction, r.trial], ['login', 'vip', true], '试听的要标出来，本体才不会当整首缓存');
     t.chs(); assert.equal(await t.s.resolvePlayback('5', 0, r, cred), null); assert.deepEqual(t.chs(), [], '沿用时不碰单独登录的账号');
@@ -356,7 +356,7 @@ const tests = {
     assert.deepEqual(pick(cards[0]), [['接口', 'auto', '自动/客户端接口/网页接口']]); assert.deepEqual(pick(cards[1]), [['账号', 'login', '沿用登录账号/单独登录'], ['接口', 'auto', '自动/客户端接口/网页接口']]);
     await t.s.onAction('setTransport', { value: '乱写' }); assert.equal(t.kv.transport, 'auto');
     assert.deepEqual(plain(await t.s.onAction('vipSignIn')), { auth: { op: 'open', slot: 'vip', mode: 'qr' } }); await t.s.onAction('setVipFrom', { value: 'own' }); assert.match(JSON.stringify(await t.s.render()), /扫码登录/);
-    const old = load(SERVER, { slot: false }); assert.deepEqual(keys(old), ['transport', 'playTransport', 'allowTrial', 'lanes']); assert.ok(old.s.settings.every((x) => !x.desc), '设置项只放标题'); assert.ok(!/扫码登录|沿用/.test(JSON.stringify(await old.s.render())));
+    const old = load(SERVER, { slot: false }); assert.deepEqual(keys(old), ['transport', 'playTransport', 'lanes']); assert.ok(!/试听/.test(JSON.stringify([old.s.settings, await t.s.render()])), '试听片段没有开关'); assert.ok(old.s.settings.every((x) => !x.desc), '设置项只放标题'); assert.ok(!/扫码登录|沿用/.test(JSON.stringify(await old.s.render())));
     assert.equal((await load({ ...SERVER, 'song/enhance/player/url/v1': ok({ data: [{ url: null, fee: 1 }] }) }, { slot: false }).s.stream('5', 0)).restriction, undefined);
     const ecb = load(SERVER, { ecb: false }); assert.equal((await ecb.s.album('7')).album.name, '专'); assert.deepEqual(ecb.chs(), ['weapi'], '本体加不了客户端接口的密，就走网页');
   },
@@ -368,7 +368,7 @@ const tests = {
   async '从 Beta 搬过来：这边没登录才接，已经登录、选过的设置不动，别的插件搬不进来'() {
     const msg = (t, from, data) => t.s.onPluginMessage({ from, topic: 'beta.move', data });
     const t = load(SERVER, { store: { cookie: null } }); assert.deepEqual(plain(await msg(t, 'netease_beta', { cookie: 'MUSIC_U=b1; __csrf=b', transport: 'weapi', allowTrial: true })), { ok: true, login: 'moved', name: '甲' });
-    assert.deepEqual([t.kv.cookie, t.kv.transport, t.kv.allowTrial], ['MUSIC_U=b1; __csrf=b', 'weapi', true]);
+    assert.deepEqual([t.kv.cookie, t.kv.transport, t.kv.allowTrial], ['MUSIC_U=b1; __csrf=b', 'weapi', undefined]);
     const k = load(SERVER, { store: { transport: 'eapi' } }); assert.equal((await msg(k, 'netease_beta', { cookie: 'MUSIC_U=b1', transport: 'weapi' })).login, 'kept'); assert.deepEqual([k.kv.cookie, k.kv.transport], ['MUSIC_U=u1; __csrf=c1', 'eapi']);
     const e = load(SERVER, { store: { cookie: null } }); for (const from of ['other', 'listen_together']) assert.equal(await msg(e, from, { cookie: 'MUSIC_U=x' }), null); assert.ok(!e.kv.cookie);
     assert.equal((await msg(e, 'netease_beta', {})).login, 'none');

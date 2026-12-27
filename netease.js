@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.4.0
+// @version 2.5.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -17,6 +17,7 @@
 // @details 评论与楼中楼、MV、电台、云盘
 // @details 两条接口：默认模拟手机客户端，连不上、被拦或给的音质偏低时自动换网页接口
 // @details 登录账号和会员账号分开设：登录账号管歌单、喜欢、私信，会员账号管取歌，各自能指定只走哪条接口（设置 → 播放 → 账号和接口）
+// @details 会员歌能放整首就放整首，放不了整首时放试听片段；试听不会缓存，也不能下载
 // @details 会员账号默认沿用登录账号；也可以单独扫码登录一个会员号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
@@ -28,7 +29,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -690,7 +691,6 @@ async function debugInfo() {
 /** Beta 插件交过来的登录和设置（用户在 Beta 的设置页点「搬过去」才会来）：这边已经登录了就不动 */
 async function takeOver(d) {
   if (nk.store.get('transport') == null && laneMode(d.transport) !== 'auto') { loginLanes.setMode(d.transport); if (playLanes.mode() === 'auto') playLanes.setMode(d.transport); }
-  if (nk.store.get('allowTrial') == null && typeof d.allowTrial === 'boolean') nk.store.set('allowTrial', d.allowTrial);
   const had = loggedIn();
   if (!had) { if (!d.cookie) return { ok: true, login: 'none' }; saveCookie(d.cookie); }
   let name = ''; try { const a = await me(); if (a) name = a.profile.nickname || ''; } catch (e) { /* 名字只是给人看的 */ }
@@ -744,7 +744,8 @@ nk.register({
     // 沿用时不写；只有试听的照写，本体靠它知道这不是整首
     const from = await vipFrom(), vip = Object.assign({ from, has: tops.has(String(id)) ? tops.get(String(id)) : -1 }, playLanes.hint());
     if (r.item) return from === 'own' ? Object.assign({}, r.item, { restriction: 'quality', vip }) : r.item;
-    if (r.trial && nk.store.get('allowTrial') === true) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP', vip });
+    // 放不了整首就放试听；单独登录了会员账号时，本体先拿那个号去取整首，取不到才放这段
+    if (r.trial) return Object.assign(r.trial, { trial: true, restriction: 'vip', message: '当前只能放试听片段，需要 VIP', vip });
     return from === 'own' ? { error: r.error, restriction: 'vip', vip } : { error: r.error };
   },
   /** 登录账号因为会员限制放不了、或者给的音质偏低时，本体拿单独登录的会员账号来取一次在线播放地址；读不到、也不碰登录账号。选了沿用就不取 */
@@ -1243,7 +1244,6 @@ nk.register({
   settings: hasVipSlot ? [{ section: 'play', key: 'accounts', type: 'action', title: '账号和接口', button: '管理', action: 'openPage' }] : [
     { section: 'play', key: 'transport', type: 'select', title: '登录账号接口', default: 'auto', options: LANES },
     { section: 'play', key: 'playTransport', type: 'select', title: '会员账号接口', default: 'auto', options: LANES },
-    { section: 'play', key: 'allowTrial', type: 'switch', title: '会员歌放试听片段', default: false },
     { section: 'play', key: 'lanes', type: 'action', title: '排查信息', button: '复制', action: 'copyInfo' },
   ],
   /** 插件自己的设置页（设置 → 播放 → 账号和接口，或者 插件详情 → 打开设置页）：两个账号各一块 */
@@ -1276,7 +1276,7 @@ nk.register({
     }
     return { type: 'column', gap: 12, children: [
       card('登录账号', ...person(on ? cardIn('login') : null, !on ? '未登录' : dead ? '登录已失效，要重新登录' : '已登录', dead), ...lane(loginLanes, 'setTransport')),
-      card('会员账号', ...who, ...lane(playLanes, 'setPlayTransport'), { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') === true, action: 'setAllowTrial' }),
+      card('会员账号', ...who, ...lane(playLanes, 'setPlayTransport')),
       { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
     ] };
   },
@@ -1287,7 +1287,6 @@ nk.register({
       case 'setPlayTransport': playLanes.setMode(v); return { refresh: true };
       // 切回沿用时，单独登录过的先留着，换回来不用重新扫码
       case 'setVipFrom': nk.store.set('vipFrom', v === 'own' ? 'own' : 'login'); return { refresh: true };
-      case 'setAllowTrial': nk.store.set('allowTrial', !!v); return { refresh: true };
       case 'openPage': return { open: 'plugin:netease' };
       case 'copyInfo': nk.ui.copy(await debugInfo()); return { toast: '已复制' };
       case 'vipSignIn': return nk.auth.open({ slot: 'vip', mode: 'qr' });

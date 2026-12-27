@@ -113,10 +113,12 @@ const tests = {
     const x = load(infos([T('m1', 11)])); assert.equal((await x.s.track('m1')).title, '歌m1'); assert.equal(await x.s.track('zz'), null);
   },
   // ---------- 播放 ----------
-  async 试听片段可以关掉() {
+  async 放不了整首就放试听_以前关过的也一样() {
     const r = { ...infos([T('m1', 11, { vs: ['tr1'] })]), CgiGetVkey: { midurlinfo: [{}] }, UrlGetVkey: (p) => ({ midurlinfo: [{ purl: p.filename[0].startsWith('RS02') ? 'try.mp3?vkey=1' : '' }] }) };
-    const x = load(r); assert.equal((await x.s.stream('m1', 2)).trial, true);
-    x.store.allowTrial = false; assert.match((await x.s.stream('m1', 2)).error, /会员/);
+    const x = load(r, ME, { store: { allowTrial: false } }), t = plain(await x.s.stream('m1', 2)); assert.deepEqual([t.trial, t.restriction, t.vip.from], [true, 'vip', 'login'], '要标出来，本体才不会当整首缓存和下载');
+    assert.equal(await load({}).s.resolvePlayback('m1', 2, t, { credential: { id: 2, key: 'K', type: 2 } }), null, '沿用时不碰单独登录的账号');
+    assert.equal((await load(r, ME, { store: { vipFrom: 'own' } }).s.stream('m1', 2)).vip.from, 'own');
+    const none = load({ ...r, ...infos([T('m1', 11)]) }); assert.match((await none.s.stream('m1', 2)).error, /会员/);
     x.s.onAction('copyInfo'); assert.match(x.nk.copied, /QQ 音乐 [\d.]+[\s\S]*要 exhigh 给 没给/); assert.ok(!/Q_TEST|10001|m1|meEUIN/.test(x.nk.copied), '排查信息里不能有登录信息和歌曲编号');
   },
   // ---------- 会员账号 ----------
@@ -169,9 +171,9 @@ const tests = {
     t = await text(); assert.ok(t.includes('会员号') && t.includes('换一个账号') && t.includes('移除')); assert.equal(n, 1, '十分钟内不重复问');
     state = 'relogin'; t = await text(); assert.ok(t.includes('要重新扫码') && t.includes('会员号')); state = 'empty'; rev = 2; t = await text(); assert.ok(t.includes('未登录') && !t.includes('会员号'));
     assert.deepEqual(plain(x.s.onAction('vipSignIn')), { open: { slot: 'vip' } }); assert.deepEqual(plain(x.s.onAction('vipRemove')), { remove: 'vip' }); assert.equal(x.s.onAction('openPage').open, 'plugin:qqmusic');
-    x.s.onAction('setAllowTrial', { value: false }); assert.equal(x.store.allowTrial, false);
+    assert.ok(!t.includes('试听'), '试听片段没有开关');
     const dead = load({ GetLoginUserInfo: { __code: 1000 } }, ME, { auth }); await dead.s.render(); await new Promise((r) => setTimeout(r, 5)); assert.ok(JSON.stringify(await dead.s.render()).includes('登录已失效，要重新登录'));
-    assert.deepEqual(plain(load({}, ME, { old: true }).s.settings).map((s) => s.key), ['allowTrial', 'info']);
+    assert.deepEqual(plain(load({}, ME, { old: true }).s.settings).map((s) => s.key), ['info']);
   },
   // ---------- 推荐 ----------
   async 每日30首() {
