@@ -243,13 +243,13 @@
       "id": "netease",
       "name": "网易云音乐",
       "type": "source",
-      "version": "2.3.1",
+      "version": "2.4.0",
       "author": "NEKOPLAY",
       "desc": "网易云音源：搜索、逐字歌词、日推（含风格日推）、私人 FM（可选电台模式）与心动模式",
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "netease.js",
-      "sha256": "7fb49a20921ae74ca6688837bde234fd919205c7729f90d516793fe45db5e356",
+      "sha256": "2b3e762a5212942c5f4c67c9e817326798a681a69d0f06f59cc11165269d7ee3",
       "api": 4,
       "replaces": [
         "netease_beta"

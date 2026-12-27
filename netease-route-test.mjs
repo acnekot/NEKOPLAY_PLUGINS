@@ -37,7 +37,7 @@ function load(replies = {}, { store = {}, slot = true, ecb = true, auth = {}, sr
     register(s) { nk.source = s; }, log(...a) { sent.push(a.join(' ')); }, md5,
     aes(o) { if (o.mode === 'ecb') { if (!ecb) throw new Error('不支持 ecb'); return enc('aes-128-ecb', o.key, null, Buffer.from(o.data)).toString('base64'); } return enc('aes-128-cbc', o.key, o.iv, Buffer.from(o.data)).toString('base64'); },
     store: { get: (k) => (k in kv && kv[k] != null ? plain(kv[k]) : null), set: (k, v) => { if (v == null) delete kv[k]; else kv[k] = plain(v); } },
-    host: { has: (n) => slot || !/^(auth|source)\./.test(n), level: () => 1 }, ui: { copy(t) { nk.copied = t; } },
+    host: { has: (n) => slot || !/^(auth|source)\./.test(n), level: () => 1 }, ui: { copy(t) { nk.copied = t; }, refresh() { nk.redraws = (nk.redraws || 0) + 1; } },
     auth: { status: async () => ({ state: 'empty' }), open: (o) => ({ auth: { op: 'open', ...o } }), remove: (s) => ({ auth: { op: 'remove', slot: s } }), ...auth }, ...extra,
     async http(o) {
       const r = open(o); log.push({ ...r, req: o });
@@ -108,7 +108,7 @@ const tests = {
       assert.ok(!(ra && ra.error), fn + ' ' + JSON.stringify(ra)); assert.deepEqual(ra, rb, fn); assert.deepEqual(ra, rc, fn + ' 客户端断了悄悄换');
     }
     const missing = Object.keys(load().s).filter((k) => typeof load().s[k] === 'function' && !(k in READS) && !(k in WRITES));
-    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendImage', 'sendMessage', 'setCookie', 'shareMessage', 'songChorus', 'uploadImage', 'verifyCredentials'], '新加的功能要放进上面两张表里');
+    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendImage', 'sendMessage', 'sessionProfile', 'setCookie', 'shareMessage', 'songChorus', 'uploadImage', 'verifyCredentials'], '新加的功能要放进上面两张表里');
   },
   async '每个改数据的功能：只发一次，没成也不换接口重发，下一次点才走另一条'() {
     for (const [fn, [args, first, path]] of Object.entries(WRITES)) {
@@ -140,7 +140,7 @@ const tests = {
     const t = load(SERVER); t.down.add('eapi');
     await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
     await t.s.album('7'); await t.s.toplists(); assert.deepEqual(t.chs(), ['weapi', 'weapi'], '别的功能也不再去碰断了的');
-    assert.match(JSON.stringify(await t.s.render()), /现在走网页接口，客户端接口刚才没连上/);
+    assert.match(JSON.stringify(await t.s.render()), /现在走网页接口，客户端接口刚才没连上/); await new Promise((r) => setTimeout(r, 5)); t.chs();
     t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
     t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi'], '第二次歇得更久');
     t.wait(2.1); t.down.clear(); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '好了就回到客户端');
@@ -332,6 +332,22 @@ const tests = {
     // 登录账号没登录，会员账号照样能取歌
     const out = plain(await load({ ...SERVER, [path]: { code: 301 } }, own).s.stream('5', 0)); assert.deepEqual([out.restriction, out.vip.from, out.error], ['vip', 'own', '请先登录网易云']);
     function trialOnly() { return ok({ data: [{ url: 'http://m/t.flac', type: 'flac', br: 999000, level: 'lossless', fee: 1, freeTrialInfo: { start: 0 } }] }); }
+  },
+  async '账号和接口页：头像和用户名先显示存着的，再悄悄更新；没问到就照旧，失效了写明是哪个号'() {
+    const tick = () => new Promise((r) => setTimeout(r, 5)), acct = 'w/nuser/account/get', page = async (t) => { const x = JSON.stringify(await t.s.render()); await tick(); return x; };
+    const t = load(SERVER); assert.match(await page(t), /已登录/); assert.equal(t.nk.redraws, 1);
+    let x = await page(t); assert.match(x, /"type":"cover","url":"https:\/\/p1\.music\.126\.net\/w\.jpg","title":"甲"/); assert.match(x, /"text":"甲"/); assert.ok(!/"已登录"/.test(x)); assert.equal(t.log.length, 1, '十分钟内不重复问');
+    const re = load({ [acct]: NET }, { store: plain(t.kv) }); assert.match(await page(re), /甲/); await page(re); assert.equal(re.log.length, 2, '两条各试一次就先歇着'); assert.equal(re.nk.redraws, undefined);
+    const dead = load({ [acct]: { code: 301 } }, { store: plain(t.kv) }); await page(dead); x = await page(dead); assert.match(x, /甲.*登录已失效，要重新登录/); await dead.s.setCookie('MUSIC_U=n; __csrf=n'); assert.ok(!/甲|失效/.test(await page(dead)), '换了号不能还显示上一个');
+    await t.s.logout(); assert.ok(!/甲/.test(await page(t))); assert.equal(t.kv.loginCard, undefined);
+    // 单独登录的会员账号：名字由本体在独立环境里问来
+    let state = 'ready', rev = 1, who = { name: '乙', avatar: '' }, n = 0;
+    const v = load(SERVER, { store: { vipFrom: 'own' }, auth: { status: async () => ({ state, rev }), profile: async () => { n++; return who; } } });
+    await page(v); x = await page(v); assert.match(x, /"title":"乙"/); assert.equal(n, 1); who = { name: '丙', avatar: 'https://x/c.jpg' }; rev = 2; assert.ok(!/乙/.test(await page(v))); assert.match(await page(v), /丙/);
+    state = 'relogin'; assert.match(await page(v), /丙.*登录已失效，要重新扫码/); await v.s.onAction('copyInfo'); assert.ok(!/甲|乙|丙|1001|jpg/.test(v.nk.copied), '排查信息里没有名字');
+    await v.s.onAction('setVipFrom', { value: 'login' }); assert.ok(!/丙/.test(await page(v)), '沿用时不重复显示'); await v.s.onAction('setVipFrom', { value: 'own' }); state = 'empty'; assert.match(await page(v), /未登录/); assert.equal(v.kv.vipCard, undefined);
+    const cred = { slot: 'vip', credential: { cookie: 'MUSIC_U=vip9' } }, s = load(SERVER), before = plain(s.kv); assert.deepEqual(plain(await s.s.sessionProfile(cred)), { name: '甲', avatar: 'https://p1.music.126.net/w.jpg' }); assert.equal(s.log[0].data.header.MUSIC_U, 'vip9'); assert.deepEqual(plain(s.kv), before);
+    assert.deepEqual(plain(await load({ [acct]: { code: 301 } }).s.sessionProfile(cred)), { status: 'relogin' }); await assert.rejects(load({ [acct]: NET }).s.sessionProfile(cred));
   },
   async '设置：设置 → 播放 只留一个入口，选项都在插件自己那一页；没有密钥库的设备直接放在设置里'() {
     const t = load(SERVER), keys = (x) => plain(x.s.settings.map((y) => y.key)); assert.deepEqual(keys(t), ['accounts']); assert.deepEqual(plain(await t.s.onAction('openPage')), { open: 'plugin:netease' });

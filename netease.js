@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.3.1
+// @version 2.4.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -28,7 +28,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -349,7 +349,7 @@ async function uid() {
 function saveCookie(text) {
   const ck = authCookie(text);
   if (!ck) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
-  nk.store.set('cookie', ck); uidCache = null; low = {};
+  nk.store.set('cookie', ck); uidCache = null; low = {}; dropCard('login');
 }
 /** 实际是哪一档。照返回里写的来；没写、或者写着无损给的却是 MP3 这类，按格式和码率算 */
 function levelOf(d, asked) {
@@ -651,6 +651,31 @@ async function vipFrom() {
   nk.store.set('vipFrom', from);
   return from;
 }
+// 两个账号的头像和名字：存着上次看到的，打开设置页先显示，再悄悄问一次，变了才重画。只给人看，不进排查信息
+const CARDS = { login: 'loginCard', vip: 'vipCard' }, asked = { login: 0, vip: 0 }, ASK_REST = 10 * 60000;
+let vipRev;
+const cardOf = (p) => ({ name: String(p.nickname || ''), avatar: pic(p.avatarUrl) || '' });
+const cardIn = (who) => { const x = nk.store.get(CARDS[who]); return x && x.name ? x : null; };
+function dropCard(who) { nk.store.set(CARDS[who], null); asked[who] = 0; }
+/** 存下来，返回有没有变。null 表示登录失效：名字留着，好认出是哪个号要重新登录 */
+function saveCard(who, x) {
+  const old = nk.store.get(CARDS[who]), next = x || Object.assign({}, old, { dead: true });
+  if (JSON.stringify(old) === JSON.stringify(next)) return false;
+  nk.store.set(CARDS[who], next); return true;
+}
+async function askCard(who) {
+  if (Date.now() - asked[who] < ASK_REST) return;
+  asked[who] = Date.now();
+  try {
+    if (who === 'login') {
+      const ck = cookie(), j = await me();
+      if (ck === cookie() && saveCard('login', j && cardOf(j.profile))) nk.ui.refresh();
+    } else {
+      const rev = vipRev, x = await nk.auth.profile('vip');   // 登录失效时本体会改会话状态，页面跟着重画
+      if (x && rev === vipRev && saveCard('vip', { name: x.name, avatar: x.avatar })) nk.ui.refresh();
+    }
+  } catch (e) { asked[who] = Date.now() - ASK_REST + 60000; }   // 没问到：照旧显示存着的，过一分钟再说
+}
 const VIP_FROM = [{ value: 'login', label: '沿用登录账号' }, { value: 'own', label: '单独登录' }];
 /** 排查信息：两个账号各走哪条、歇着哪些、最近换过几次。没有账号、歌曲和人的编号 */
 async function debugInfo() {
@@ -739,6 +764,13 @@ nk.register({
       const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true, cookie: ck })).j;
       return [200, 301].includes(codeOf(j)) && !j.profile ? { status: 'relogin' } : null;
     } catch (e) { return { status: 'temporaryError' }; }
+  },
+  /** 单独登录的会员账号是谁：本体在读不到本机存储的独立环境里调，只交回名字和头像 */
+  async sessionProfile(ctx) {
+    const ck = authCookie(ctx && ctx.credential && ctx.credential.cookie);
+    if (!ck) return { status: 'relogin' };
+    const j = (await call('w/nuser/account/get', {}, { ok: (x) => !!x.profile, both: true, cookie: ck })).j;
+    return j.profile ? cardOf(j.profile) : [200, 301].includes(codeOf(j)) ? { status: 'relogin' } : null;
   },
   async lyric(id) {
     const j = await api('song/lyric', { id, lv: -1, tv: -1, rv: -1, kv: -1, yv: -1, ytv: -1, _nmclfl: 1 }, { ok: (x) => !!(x.lrc || x.yrc || x.nolyric || x.uncollected) });
@@ -906,8 +938,8 @@ nk.register({
   async account() {
     if (!loggedIn()) return null;
     // 登录失效返回 null（宿主据此显示未登录）；网络错误、风控照常抛错，宿主会沿用上次的账号并重试
-    const a = await me(), p = a && a.profile; if (!p) { uidCache = null; return null; }
-    uidCache = String(p.userId);
+    const a = await me(), p = a && a.profile; asked.login = Date.now(); if (!p) { uidCache = null; saveCard('login', null); return null; }
+    uidCache = String(p.userId); saveCard('login', cardOf(p));
     return { uid: uidCache, name: p.nickname, avatar: pic(p.avatarUrl) };
   },
   // ---------- 编辑个人资料（宿主 profile.edit） ----------
@@ -1199,7 +1231,7 @@ nk.register({
   },
   /** 粘贴 Cookie 登录（至少要有 MUSIC_U） */
   async setCookie(text) { saveCookie(text); return { state: 'done' }; },
-  async logout() { nk.store.set('cookie', null); uidCache = null; low = {}; },
+  async logout() { nk.store.set('cookie', null); uidCache = null; low = {}; dropCard('login'); },
 
   // ---------- 换设备时搬账号（宿主 accounts.migrate） ----------
   exportCredentials() { return loggedIn() ? { format: 'ncm-v1', cookie: cookie() } : null; },
@@ -1218,19 +1250,32 @@ nk.register({
   async render() {
     const card = (title, ...children) => ({ type: 'card', gap: 10, children: [{ type: 'text', text: title, weight: 700, size: 16 }, ...children] });
     const lane = (g, action) => [{ type: 'select', label: '接口', value: g.mode(), options: LANES, action }, { type: 'text', text: laneText(g), tone: 'sub', size: 13 }];
+    /** 头像加名字；还不知道是谁时只写状态 */
+    const person = (x, state, bad) => {
+      const text = { type: 'text', text: state, tone: bad ? 'bad' : 'sub', size: 13 };
+      if (!x) return [text];
+      return [{ type: 'row', wrap: false, gap: 12, children: [{ type: 'cover', url: x.avatar, title: x.name, size: 44 },
+        { type: 'column', grow: true, gap: 2, children: [{ type: 'text', text: x.name, weight: 700, size: 15, lines: 1 }].concat(bad ? [text] : []) }] }];
+    };
+    const on = loggedIn(), me1 = on ? nk.store.get(CARDS.login) : null, dead = !!(me1 && me1.dead);
+    if (on) askCard('login');
     const from = await vipFrom(), who = [];
     if (hasVipSlot) who.push({ type: 'select', label: '账号', value: from, options: VIP_FROM, action: 'setVipFrom' });
     if (from === 'own') {
-      let st = 'empty'; try { st = (await nk.auth.status('vip')).state; } catch (e) { /* 当没登录 */ }
+      let st = 'empty', rev; try { const x = await nk.auth.status('vip'); st = x.state; rev = x.rev; } catch (e) { /* 当没登录 */ }
+      // 换过账号、移除了：存着的头像和名字是上一个号的
+      if (st === 'empty' || (vipRev !== undefined && rev !== vipRev && st === 'ready')) dropCard('vip');
+      vipRev = rev;
+      if (st === 'ready' && nk.host.has('auth.profile')) askCard('vip');
       const buttons = [{ type: 'button', text: st === 'ready' ? '换一个账号' : '扫码登录', primary: st !== 'ready', action: 'vipSignIn' }];
       if (st === 'ready' || st === 'relogin') buttons.push({ type: 'button', text: '移除', action: 'vipRemove' });
       who.push(
-        { type: 'text', text: { ready: '已登录', relogin: '登录已失效，要重新扫码' }[st] || '未登录', tone: st === 'relogin' ? 'bad' : 'sub', size: 13 },
+        ...person(st === 'empty' ? null : cardIn('vip'), { ready: '已登录', relogin: '登录已失效，要重新扫码' }[st] || '未登录', st === 'relogin'),
         { type: 'row', gap: 8, children: buttons },
       );
     }
     return { type: 'column', gap: 12, children: [
-      card('登录账号', { type: 'text', text: loggedIn() ? '已登录' : '未登录', tone: 'sub', size: 13 }, ...lane(loginLanes, 'setTransport')),
+      card('登录账号', ...person(on ? cardIn('login') : null, !on ? '未登录' : dead ? '登录已失效，要重新登录' : '已登录', dead), ...lane(loginLanes, 'setTransport')),
       card('会员账号', ...who, ...lane(playLanes, 'setPlayTransport'), { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') === true, action: 'setAllowTrial' }),
       { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
     ] };
