@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.5.0
+// @version 0.6.0
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
@@ -20,14 +20,14 @@
 // @details 房间的列表和你自己的分开：随时切回自己的列表单独听，房间照样挂着，切回来接上当前进度
 // @details 状态灯：绿的在线，黄的连接中，红的掉线并写明原因；掉线时歌照常放，连上后自动对齐，锁屏和切到别的应用也保持同步（要新版 NEKOPLAY）
 // @details 网易云房间只有网易云的歌能同步；本机放不了的歌（要会员、没有版权）会说明并跳过，不会绕过会员限制
-// @details 自建房间：不用网易云账号，列表和进度放在自己部署的中转服务上，每人用自己装的音源放同一首歌；找不到同一版的就不出声、等下一首，不拿伴奏或 Live 顶替。要先填中转服务的地址（部署方法见插件仓库的 relay 目录），朋友只要邀请链接（要新版 NEKOPLAY）
+// @details 自建房间：不用网易云账号，列表和进度放在自己部署的中转服务上，每人用自己装的音源放同一首歌；找不到同一版的就不出声、等下一首，不拿伴奏或 Live 顶替。默认谁都能控制，房主可以改成只有管理员能控制、其他人投票；能在房间里聊天。要先填中转服务的地址（部署方法见插件仓库的 relay 目录），朋友只要邀请链接（要新版 NEKOPLAY）
 // @details 自建房间发出去的只有歌名、歌手、专辑、时长、封面和音源里的编号，不含登录信息、播放地址和本机文件路径
 // @details 装好后在「设置 → 尝鲜功能」打开，播放列表顶上就多一个「一起听」
 // @details 网易云房间需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.3.0 以上并登录（私信邀请要 1.11.0 或 2.4.0）；登录信息只留在那个插件里，这个插件拿不到。联网权限只用来连你填的（或邀请里的）中转服务
 
 if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -606,7 +606,10 @@ const vault = SAFE ? nk.secureStorage : { get: async (k) => short[k] || null, se
 const PING = 25000, SILENT = 60000, TIME_EVERY = 300000, GIVE_UP = 45000, AGAIN = 15000;
 /** 进度差多少才拉回来：刚开始放的那几秒、平时；两次之间最少隔多久 */
 const TOL_FRESH = 400, TOL = 800, FIX_GAP = 8000;
-const SELF_MODES = { order: '顺序播放', one: '单曲循环', all: '列表循环' };
+const SELF_MODES = { order: '顺序播放', one: '单曲循环', all: '列表循环', shuffle: '随机播放' };
+const ROLES = { owner: '房主', admin: '管理员', member: '' }, VOTES = { next: '切歌', pause: '暂停', play: '继续放' };
+/** 页面上最多显示几条聊天 */
+const CHAT_SHOWN = 6;
 
 /** 房间现在放到哪：和 relay/timeline.js 是同一套算法，relay 的测试会拿两份对着算 */
 function locate(list, mode, cur, now, gap) {
@@ -618,7 +621,7 @@ function locate(list, mode, cur, now, gap) {
   let p = cur.pos + gone;
   const span = (n) => list[n].dur + gap;
   if (mode === 'one' && list[i].dur > 0) p %= span(i);
-  if (mode === 'all' && list.every((x) => x.dur > 0)) p %= list.reduce((s, x) => s + x.dur + gap, 0);
+  if (mode !== 'one' && mode !== 'order' && list.every((x) => x.dur > 0)) p %= list.reduce((s, x) => s + x.dur + gap, 0);
   while (list[i].dur > 0 && p >= list[i].dur) {
     if (mode === 'order' && i === list.length - 1) return at(i, list[i].dur, { playing: false, done: true });
     p -= span(i);
@@ -702,7 +705,7 @@ const saveSelf = () => { nk.store.set('self', self ? { base: self.base, code: se
 
 function openSelf(o) {
   self = {
-    base: o.base, code: o.code, token: o.token || '', me: '', role: '', can: [], members: [], list: [], state: null, seeds: o.seeds || null,
+    base: o.base, code: o.code, token: o.token || '', me: '', role: '', can: [], members: [], chat: [], list: [], state: null, seeds: o.seeds || null,
     skew: 0, clocks: [], timeAt: 0, pingAt: 0, heardAt: Date.now(),
     link: 'busy', why: '', fails: 0, retryAt: 0, ws: null, blocked: false,
     found: new Map(),                                     // 歌 → 在本机找到的
@@ -762,7 +765,7 @@ function hear(S, m) {
   switch (m.t) {
     case 'welcome': {
       const first = !S.me;
-      Object.assign(S, { me: m.me, role: m.role, token: m.token, can: m.can || [], members: m.members || [], fails: 0, blocked: false, pend: null, retryAt: Infinity });
+      Object.assign(S, { me: m.me, role: m.role, token: m.token, can: m.can || [], members: m.members || [], fails: 0, blocked: false, pend: null, retryAt: Infinity, chat: (m.chat || []).slice(-50), sayAt: 0 });
       if (first || !S.clocks.length) S.skew = m.now - Date.now();
       S.clocks = []; S.timeAt = 0; S.burst = 5; S.pingAt = Date.now();
       if (S.hold === 'offline') S.hold = '';
@@ -775,6 +778,7 @@ function hear(S, m) {
       S.skew = S.clocks.reduce((a, b) => (b.rtt < a.rtt ? b : a)).off; break;
     }
     case 'members': S.members = m.members || []; break;
+    case 'chat': if (m.m) { S.chat = S.chat.concat(m.m).slice(-50); if (!S.away || m.m.who === S.me) S.sayAt = Date.now(); } return repaint();
     case 'state': case 'list': {
       const mine = S.pend && m.re === S.pend.id ? S.pend : null; if (mine) S.pend = null;
       // 自己改的列表：本机队列已经是那样了，对上号就行，不用再换一遍
@@ -794,12 +798,35 @@ function take(S, state, list) {
   if (list) { S.list = list; S.dirty = true; }
   if (state) { const old = S.state && S.state.cur; S.state = state; if (state.cur && (!old || old.k !== state.cur.k || old.playing !== state.cur.playing)) S.fixAt = S.fixes = 0; }
 }
+const can = (S, what) => S.can.includes(what);
+const meIn = (S) => S.members.find((m) => m.id === S.me) || {};
+/** 能不能直接控制播放和改列表；不能的可以加歌、投票 */
+const manages = (S) => !S.state || S.state.perm !== 'role' || meIn(S).acting || !!meIn(S).role && meIn(S).role !== 'member';
+const DENIED = '房主设了只有管理员能控制，可以投票';
+/** 没过期的投票；[who] 里有没有自己 */
+function voteOf(S) { const v = S.state && S.state.vote; return v && v.until > roomNow(S) ? v : null; }
+function castVote(S, what) {
+  const v = voteOf(S), w = locate(S.list, S.state.mode, S.state.cur, roomNow(S), S.state.gap); if (!w) return { toast: '现在没有在放的歌' };
+  if (v && v.what === what && v.by.includes(S.me)) return { toast: '已经投过了，' + v.by.length + '/' + v.need };
+  return tell(S, 'vote', { what, from: w.k }) ? { toast: '已投票' + VOTES[what] } : { toast: '还没连上，等一下再投' };
+}
 let opSeq = 0;
 /** 发一个操作；没连上返回 false。[more].ids / then 只留在本机，等回音时用 */
 function tell(S, op, args, more) {
   const id = ++opSeq;
   if (S.link !== 'ok' || !S.ws || !S.ws.send(Object.assign({ t: 'do', id, op }, args))) return false;
   S.pend = Object.assign({ id, op, at: Date.now() }, more); jot('发 ' + op); return true;
+}
+
+/** 不影响播放的操作：发出去就行，不用等回音再接着跟 */
+const post = (S, op, args) => S.link === 'ok' && !!S.ws && S.ws.send(Object.assign({ t: 'do', id: ++opSeq, op }, args));
+async function setAdmins() {
+  const S = self; if (!S) return {};
+  const l = S.members.filter((m) => m.role !== 'owner'); if (!l.length) return { toast: '房间里还没有别人' };
+  const picked = await nk.ui.choose('谁来当管理员', l.map((m) => ({ id: m.id, label: m.name })), { multi: true, selected: l.filter((m) => m.role === 'admin').map((m) => m.id) });
+  if (picked == null || self !== S) return {};
+  l.forEach((m) => { const role = picked.includes(m.id) ? 'admin' : 'member'; if (role !== m.role) post(S, 'role', { who: m.id, role }); });
+  return {};
 }
 
 // ---------- 开房、进房 ----------
@@ -919,6 +946,11 @@ async function watch(S) {
   if (s.index !== S.index && S.mirror[s.index] && s.track && S.mirror[s.index].id === s.track.id) {
     if (!S.jump || S.jump.i !== s.index) S.jump = { i: s.index, at: now };
     if (s.loading && now - S.jump.at < 2500) { setTimeout(pulse, 250); return true; }
+    if (!manages(S)) {
+      // 不能直接切：按的是下一首就当投票切歌，别的拉回房间那首
+      const n = S.mirror.findIndex((y) => y.k === S.at), next = n >= 0 && s.index === (n + 1) % S.mirror.length;
+      S.jump = null; S.index = s.index; S.at = ''; S.hold = ''; S.run = false; S.seen = null; nk.ui.toast(next ? castVote(S, 'next').toast : DENIED); return !!S.pend;
+    }
     const x = S.mirror[s.index], from = S.at; S.jump = null; S.hold = ''; S.index = s.index; S.at = x.k; S.run = !!s.want; S.seen = null; S.startAt = now; S.fixes = 0;
     const item = S.list.find((y) => y.k === x.k), f = item && S.found.get(itemKey(item));
     // 点的那首还没找过，但本机直接放出来了：就用它
@@ -932,24 +964,27 @@ async function watch(S) {
   const mode = { loop_one: 'one', loop_all: 'all' }[s.mode];
   if (s.mode !== S.shownMode) {
     S.shownMode = s.mode;
-    if (mode) { if (tell(S, 'mode', { mode })) return true; } else nk.ui.toast('房间里还不能随机播放');
+    const to = mode || (s.mode === 'shuffle' && can(S, 'shuffle') ? 'shuffle' : '');
+    if (!to) nk.ui.toast('房间里还不能随机播放'); else if (!manages(S)) nk.ui.toast(DENIED); else if (to !== S.state.mode && tell(S, 'mode', { mode: to })) return true;
   }
-  if (S.hold && s.want && (s.playing || s.loading || s.ended)) { jot('接着跟'); S.hold = ''; S.run = true; S.seen = null; S.startAt = now; S.fixes = 0; if (w && !w.playing) tell(S, 'play', { from: w.k }); return !!S.pend; }
+  if (S.hold && s.want && (s.playing || s.loading || s.ended)) { jot('接着跟'); S.hold = ''; S.run = true; S.seen = null; S.startAt = now; S.fixes = 0; if (w && !w.playing) { if (manages(S)) tell(S, 'play', { from: w.k }); else { S.run = false; nk.ui.toast(DENIED); } } return !!S.pend; }
   if (!S.hold && S.run && !s.playing && !s.loading && !s.ended) {
     S.run = false; S.seen = null;
     if (s.failed || (!s.ready && s.want)) { const x = S.list.find((y) => y.k === S.at); if (x) broken(S, x, '放到一半出错了'); return false; }
     // 用户按的暂停大家一起停；来电、拔耳机、定时关闭只停自己
-    if (s.want) { S.hold = 'system'; return true; }
+    if (s.want || !manages(S)) { S.hold = 'system'; return true; }
     if (!tell(S, 'pause', here ? { from: S.at } : {})) S.hold = 'offline';
     return true;
   }
-  if (!S.hold && !S.run && s.want && s.playing && here && !w.playing && !w.done) { S.run = true; S.startAt = now; S.fixes = 0; tell(S, 'play', { from: w.k }); return true; }
-  if (!S.hold && !S.run && s.want && s.playing && w && w.done) { S.run = true; S.at = ''; tell(S, 'play', {}); return true; }
+  if (!S.hold && !S.run && s.want && s.playing && here && !w.playing && !w.done) {
+    if (!manages(S)) { nk.ui.toast(DENIED); return false; }
+    S.run = true; S.startAt = now; S.fixes = 0; tell(S, 'play', { from: w.k }); return true; }
+  if (!S.hold && !S.run && s.want && s.playing && w && w.done && manages(S)) { S.run = true; S.at = ''; tell(S, 'play', {}); return true; }
   // 拖了进度：和按时间推算的差很多。隔太久没看、正在缓冲时说不准，不算
   const p = S.seen; S.seen = s.loading ? null : { k: S.at, pos: s.position, at: now, playing: s.playing };
   if (p && S.seen && p.k === S.at && p.playing === s.playing && now - p.at < 3000 && here && !w.wait) {
     const off = s.position - (p.pos + (s.playing ? now - p.at : 0));
-    if (Math.abs(off) > (s.playing ? 2000 : 300) && Math.abs(s.position - w.pos) > (s.playing ? 1500 : 300)) { S.fixes = 0; tell(S, 'seek', { from: w.k, pos: Math.round(s.position) }); return true; }
+    if (Math.abs(off) > (s.playing ? 2000 : 300) && Math.abs(s.position - w.pos) > (s.playing ? 1500 : 300)) { S.fixes = 0; if (!manages(S)) { nk.ui.toast(DENIED); S.startAt = 0; return false; } tell(S, 'seek', { from: w.k, pos: Math.round(s.position) }); return true; }
   }
   return !!S.hold;
 }
@@ -963,10 +998,13 @@ function edited(S, f) {
   const kept = now.filter((x) => x.k).map((x) => x.k), order = S.mirror.map((x) => x.k), left = new Set(kept);
   const same = kept.join() === order.filter((k) => left.has(k)).join(), fresh = now.filter((x) => x.t);
   if (now.length > LIST_MAX) { nk.ui.toast('列表最多 ' + LIST_MAX + ' 首'); S.dirty = true; return false; }
+  const adding = same && kept.length === order.length && fresh.length;
+  if (!adding && !manages(S)) { nk.ui.toast(DENIED + '，也可以加歌'); S.dirty = true; return false; }
   let sent;
   const a = now.findIndex((x) => x.t), block = fresh.length && now.slice(a, a + fresh.length).every((x) => x.t);
   if (same && kept.length === order.length && block && (a > 0 || !order.length)) sent = tell(S, 'add', { items: fresh.map((x) => own(S, x.t)), after: a > 0 ? now[a - 1].k : undefined }, { ids });
   else if (same && !fresh.length) sent = tell(S, 'del', { ks: order.filter((k) => !left.has(k)) }, { ids });
+  else if (!manages(S)) sent = tell(S, 'add', { items: fresh.map((x) => own(S, x.t)) });   // 分散着加的：普通成员只能接在后面
   else sent = tell(S, 'set', { base: S.state.lrev, items: now.map((x) => (x.k ? { k: x.k } : own(S, x.t))) }, { ids });
   // 正在放的可能被挪了位置；放的已经不是原来那首，就是改列表的同时还切了歌，等回音后再告诉房间
   if (sent) S.index = now[f.index] && now[f.index].k === S.at ? f.index : -2;
@@ -1094,25 +1132,60 @@ const button = (t, action, primary) => ({ type: 'button', text: t, action, prima
 
 const row = (...children) => ({ type: 'row', gap: 8, children });
 
+const badge = (m) => (m.role === 'owner' || m.role === 'admin' ? '（' + ROLES[m.role] + '）' : m.acting ? '（临时管理）' : '');
+/** 系统消息怎么说 */
+function sysText(m) {
+  const n = m.name || '有人';
+  switch (m.sys) {
+    case 'join': return n + ' 进来了'; case 'left': return n + ' 离开了';
+    case 'acting': return '管理的人都不在，先由 ' + n + ' 管理';
+    case 'perm': return n + (m.perm === 'role' ? ' 设成只有房主和管理员能控制' : ' 设成所有人都能控制');
+    case 'role': return n + (m.role === 'admin' ? ' 成为管理员' : ' 不再是管理员');
+    case 'vote': return n + ' 发起投票：' + (VOTES[m.what] || ''); case 'passed': return '投票通过：' + (VOTES[m.what] || '');
+    default: return '';
+  }
+}
+/** 最近几条；同一个人断了又马上连上的不显示 */
+function chatLines(S) {
+  const out = [];
+  for (const m of S.chat) {
+    const last = out[out.length - 1];
+    if (m.sys === 'join' && last && last.sys === 'left' && last.who === m.who && m.at - last.at < 60000) { out.pop(); continue; }
+    if (!m.sys || sysText(m)) out.push(m);
+  }
+  return out.slice(-CHAT_SHOWN).map((m) => (m.sys ? { sys: true, text: sysText(m) } : { text: (m.who === S.me ? '我' : m.name) + '：' + m.text }));
+}
 function selfView() {
   const S = self, me = S.members.find((m) => m.id === S.me), state = S.away ? '房间挂着' : S.hold ? '你停在这里' : !S.me ? '正在进房' : !S.list.length ? '等人加歌' : S.done ? '放完了' : S.fail ? '等下一首' : '正在一起听';
-  return { state, link: S.link, why: S.why, self: true, role: S.role, name: me ? me.name : '', others: S.members.filter((m) => m.id !== S.me).map((m) => m.name), now: S.now ? S.now.k : '', finding: S.finding || '', fail: S.away ? '' : S.fail || '', via: S.via || '',
+  return { state, link: S.link, why: S.why, self: true, role: S.role, name: me ? me.name : '', others: S.members.filter((m) => m.id !== S.me).map((m) => m.name + badge(m)), mine: ROLES[meIn(S).role] || '', acting: !!meIn(S).acting, more: !!S.more, boss: manages(S), perm: S.state ? S.state.perm || '' : '', vote: voteOf(S), playing: !!(S.state && S.state.cur && S.state.cur.playing), chat: can(S, 'chat') ? { open: S.chatOpen, lines: S.chatOpen ? chatLines(S) : [], fresh: S.chatOpen ? 0 : S.chat.filter((m) => !m.sys && m.who !== S.me && m.id > (S.readTo || 0)).length } : null, now: S.now ? S.now.k : '', finding: S.finding || '', fail: S.away ? '' : S.fail || '', via: S.via || '',
     hold: S.away ? '' : S.hold, away: S.away, mode: S.state ? S.state.mode : '', n: S.list.length, busy };
 }
 function selfPage(v) {
   const S = self, kids = [];
   if (v.link === 'bad') kids.push(text(v.why, { tone: 'bad' }), text('歌照常放，连上后自动对齐', { tone: 'sub' }));
-  if (S.me) kids.push(text(v.others.length ? '和 ' + v.others.join('、') + ' 一起听' : '等朋友进来', { tone: 'sub' }));
+  if (S.me) kids.push(text((v.others.length ? '和 ' + v.others.join('、') + ' 一起听' : '等朋友进来') + (v.acting ? '，管理的人不在，现在由你管理' : ''), { tone: 'sub' }));
   if (v.away) kids.push(text('你在听自己的列表，房间里继续放', { tone: 'sub' }));
   if (v.finding && !v.away) kids.push(lamp('busy', '正在找' + v.finding));
   if (v.fail) kids.push(text(v.fail + '，等下一首', { tone: 'bad' }));
   else if (v.via && !v.away && !v.finding) kids.push(text('这首用' + (v.via === '本地音乐' ? '本地音乐' : '「' + v.via + '」') + '放', { tone: 'sub' }));
   if (v.hold) kids.push(text(v.hold === 'offline' ? '没连上，连上后会接着跟' : '只停了你自己，房间里继续放', { tone: 'sub' }));
+  if (v.vote && VOTES[v.vote.what]) {
+    const from = S.members.find((m) => m.id === v.vote.by[0]), voted = v.vote.by.includes(S.me);
+    kids.push(text('投票' + VOTES[v.vote.what] + '：' + v.vote.by.length + '/' + v.vote.need + (from && from.id !== S.me ? '，' + from.name + ' 发起' : ''), { tone: 'primary' }));
+    if (!voted) kids.push({ type: 'button', text: '同意' + VOTES[v.vote.what], action: 'vote', payload: { what: v.vote.what }, primary: true });
+  }
+  if (!v.boss && can(S, 'vote')) kids.push(row(...['next', v.playing ? 'pause' : 'play'].filter((w) => !v.vote || v.vote.what !== w).map((w) => ({ type: 'button', text: '投票' + VOTES[w], action: 'vote', payload: { what: w } }))));
   kids.push(row(...(nk.host.has('messages.compose') && peers().length ? [button('私信邀请', 'invite')] : []), button('复制邀请链接', 'copy', true), button('二维码', 'qr')));
   if (v.fail || v.hold) kids.push(row(...(v.hold ? [button('接着跟', 'follow', true)] : []), ...(v.fail ? [button('再找一次', 'again')] : [])));
-  if (v.mode) kids.push({ type: 'select', label: '播放模式', options: Object.keys(SELF_MODES).map((k) => ({ value: k, label: SELF_MODES[k] })), value: v.mode, action: 'mode' });
-  kids.push(row(button('把我的列表加进来', 'addMine'), { type: 'button', text: '改名字', action: 'nick', input: { title: '在房间里叫什么', hint: v.name } }));
-  kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), button(v.role === 'owner' ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
+  if (v.mode && v.boss) kids.push({ type: 'select', label: '播放模式', options: Object.keys(SELF_MODES).filter((k) => k !== 'shuffle' || can(S, 'shuffle')).map((k) => ({ value: k, label: SELF_MODES[k] })), value: v.mode, action: 'mode' });
+  // 平时用不到的收起来，免得把歌单挤下去
+  kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), ...(v.chat ? [button(v.chat.open ? '收起聊天' : '聊天' + (v.chat.fresh ? '（' + v.chat.fresh + ' 条新的）' : ''), 'chat')] : []), button(v.more ? '收起' : '更多', 'more')));
+  if (v.chat && v.chat.open) kids.push(...(v.chat.lines.length ? v.chat.lines.map((l) => text(l.text, l.sys ? { tone: 'sub', size: 13 } : {})) : [text('还没有人说话', { tone: 'sub' })]), { type: 'input', hint: '说点什么', submit: '发送', action: 'say' });
+  if (v.more) {
+    if (v.role === 'owner' && can(S, 'roles')) kids.push({ type: 'select', label: '谁能控制', options: [{ value: 'all', label: '所有人' }, { value: 'role', label: '房主和管理员' }], value: v.perm || 'all', action: 'perm' });
+    kids.push(row(button('把我的列表加进来', 'addMine'), { type: 'button', text: '改名字', action: 'nick', input: { title: '在房间里叫什么', hint: v.name } }, ...(v.role === 'owner' && can(S, 'roles') && v.others.length ? [button('设管理员', 'admins')] : [])));
+    kids.push(row(button(v.role === 'owner' ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
+  }
   return kids;
 }
 
@@ -1168,8 +1241,17 @@ nk.registerFeature({
       case 'server': return guard('连接', askServer);
       case 'again': if (self && self.now) { self.found.delete(itemKey(self.now)); self.at = ''; await pulse(); } return {};
       case 'addMine': return guard('加歌', addMine);
+      case 'vote': return self && p && VOTES[p.what] ? castVote(self, p.what) : {};
+      case 'perm': return self && p && p.value !== self.state.perm && !tell(self, 'perm', { perm: p.value }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
+      case 'admins': return setAdmins().catch((e) => ({ toast: String(e.message || e) }));
+      case 'chat': if (self) { self.chatOpen = !self.chatOpen; self.readTo = self.chat.length ? self.chat[self.chat.length - 1].id : 0; } return {};
+      case 'more': if (self) self.more = !self.more; return {};
+      case 'say': {
+        const words = String((p && p.value) || '').trim(); if (!self || !words) return {};
+        return post(self, 'say', { text: words.slice(0, 200) }) ? {} : { toast: '还没连上，没发出去' };
+      }
       case 'mode': return self && p && SELF_MODES[p.value] && p.value !== self.state.mode && !tell(self, 'mode', { mode: p.value }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
-      case 'nick': { const n = String((p && p.value) || '').trim().slice(0, 20); nk.store.set('nick', n || null); if (self) tell(self, 'name', { name: n }); return {}; }
+      case 'nick': { const n = String((p && p.value) || '').trim().slice(0, 20); nk.store.set('nick', n || null); if (self) post(self, 'name', { name: n }); return {}; }
       case 'join': return guard('进房', () => join(p && p.value));
       case 'resume': return guard('回到房间', SELF && nk.store.get('self') ? resumeSelf : resume);
       case 'forget': nk.store.set('room', null); nk.store.set('self', null); return {};
@@ -1181,7 +1263,7 @@ nk.registerFeature({
       case 'mine': return room || self || leftover ? goMine() : {};
       case 'follow': if (self) { self.hold = ''; self.at = ''; await pulse(); } if (room) { rejoin(room); await tick(); } return {};
       case 'diag':
-        nk.ui.copy(['一起听 ' + VERSION + ' · NEKOPLAY ' + nk.host.version + ' · ' + nk.host.platform, '状态 ' + JSON.stringify(Object.assign(view(), { users: room ? room.users.length : self ? self.members.length : 0 }, self ? { name: '', others: self.members.length, skew: Math.round(self.skew), drift: self.drift, lag: Math.round(self.lag), loadMs: self.loadMs } : {}))].concat('经过（UTC）', trail, '接口', log.map((x) => x.at + ' ' + x.line)).join('\n'));
+        nk.ui.copy(['一起听 ' + VERSION + ' · NEKOPLAY ' + nk.host.version + ' · ' + nk.host.platform, '状态 ' + JSON.stringify(Object.assign(view(), { users: room ? room.users.length : self ? self.members.length : 0 }, self ? { name: '', others: self.members.length, chat: self.chat.length, skew: Math.round(self.skew), drift: self.drift, lag: Math.round(self.lag), loadMs: self.loadMs } : {}))].concat('经过（UTC）', trail, '接口', log.map((x) => x.at + ' ' + x.line)).join('\n'));
         return { refresh: false };
       default: return {};
     }

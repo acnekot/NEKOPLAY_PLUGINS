@@ -265,7 +265,7 @@ export class App {
         secureStorage: { get: async (k) => app.secure.get(k) ?? null, set: async (k, v) => { v == null ? app.secure.delete(k) : app.secure.set(k, v); }, remove: async (k) => { app.secure.delete(k); } },
         bus: { peers: () => Object.keys(app.regs).filter((x) => x !== id && app.regs[x].onPluginMessage).map((x) => ({ id: x, name: x, version: '1' })),
           send: async (to, topic, data) => { assert.ok(JSON.stringify(data).length < 256 << 10); const r = await app.regs[to].onPluginMessage({ from: app.as || id, topic, data: JSON.parse(JSON.stringify(data)) }); const out = r === undefined ? null : JSON.parse(JSON.stringify(r)); assert.ok(!/tok[AB]|MUSIC_U|csrf/.test(JSON.stringify(out)), '登录信息不能出网易云插件'); return out; } },
-        ui: { refresh() {}, toast: (t) => { app.toasts.push(t); }, prompt: async () => app.answers.shift() ?? null, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
+        ui: { refresh() {}, toast: (t) => { app.toasts.push(t); }, prompt: async () => app.answers.shift() ?? null, choose: async (title, l) => { app.choices = JSON.parse(JSON.stringify(l)); return app.pick ?? null; }, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
         // 宿主弹窗：用户挑了 pickTo 点发送；没挑就是取消
         messages: { compose: async (o) => { app.composed = { ...o }; if (!app.pickTo) return { ok: false, reason: 'cancelled', message: '' }; try { await app.regs[o.source].sendMessage(app.pickTo, o.text); return { ok: true, name: '乙' }; } catch (e) { return { ok: false, reason: 'unknown', message: e.message }; } } },
         on: (e, f) => { (this.subs[e] = this.subs[e] || []).push(f); }, off: (e, f) => { this.subs[e] = (this.subs[e] || []).filter((x) => x !== f); },
@@ -288,7 +288,7 @@ export class App {
     return { ...base, level: (this.maybe || []).includes(r.title) ? 'maybe' : 'none', reason: 'not_found' };
   }
   get ui() { return this.regs.listen_together; }
-  async act(a, value) { const p = this.ui.onAction(a, { value }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
+  async act(a, value, more) { const p = this.ui.onAction(a, { value, ...more }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
   text() { const out = []; const walk = (n) => { if (n.text) out.push(n.text); if (n.title) out.push(n.title); if (n.label) out.push(n.label); (n.children || []).forEach(walk); }; walk(JSON.parse(JSON.stringify(this.ui.render()))); return out.join('\n'); }
   play(ids, i = 0) { this.player.pick(ids.map((id) => track(id, this.ncm)), i); }
   get lamp() { const s = this.player.slot && this.player.slot.status; return s ? s.tone + (s.live ? '' : '!') : ''; }
@@ -302,7 +302,7 @@ export class Relay {
   constructor(clock, key = 'room-key-12345') { Object.assign(this, { clock, key, rooms: new Map(), n: 0, http429: false, log: [] }); }
   make(code) {
     const now = () => this.clock.now;
-    const room = new Room(null, { now, token: () => 'secret' + (++this.n), save() {}, send: (c, m) => c.deliver(m), close: (c, code, why) => c.end(code, why), seen: (c) => c.seen });
+    const room = new Room(null, { now, random: Math.random, token: () => 'secret' + (++this.n), save() {}, send: (c, m) => c.deliver(m), close: (c, code, why) => c.end(code, why), seen: (c) => c.seen });
     this.rooms.set(code, room); return room;
   }
   async http(app, o) {

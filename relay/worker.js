@@ -56,7 +56,7 @@ export class RoomObject extends DurableObject {
       const saved = await ctx.storage.get(['room', 'list']);
       this.born = Date.now();
       this.room = new Room({ room: saved.get('room'), list: saved.get('list') }, {
-        now: () => Date.now(), token,
+        now: () => Date.now(), random: Math.random, token,
         send: (ws, msg) => { try { ws.send(JSON.stringify(msg)); } catch { /* 已经断了，等关闭通知 */ } },
         close: (ws, code, why) => { try { ws.close(code, why); } catch { /* 同上 */ } },
         save: (name, value) => { if (value == null) ctx.storage.delete(name); else ctx.storage.put(name, value); },

@@ -3,8 +3,8 @@
 
 /** 自然放完一首到下一首之间留的空（毫秒）：各人的设备用来打开下一首，然后同时开始 */
 export const GAP = 1500;
-/** 播放模式：放完停下 / 单曲循环 / 列表循环 */
-export const MODES = ['order', 'one', 'all'];
+/** 播放模式：放完停下 / 单曲循环 / 列表循环 / 随机（列表已经打乱好了，按列表循环走） */
+export const MODES = ['order', 'one', 'all', 'shuffle'];
 
 /**
  * [cur] 是 { k, pos, at, playing }：在 at 那一刻放到 k 这首的 pos。
@@ -22,7 +22,7 @@ export function locate(list, mode, cur, now) {
   const span = (n) => list[n].dur + GAP;
   // 转了很多圈的先减掉整圈
   if (mode === 'one' && list[i].dur > 0) p %= span(i);
-  if (mode === 'all' && list.every((x) => x.dur > 0)) p %= list.reduce((s, x) => s + x.dur + GAP, 0);
+  if (mode !== 'one' && mode !== 'order' && list.every((x) => x.dur > 0)) p %= list.reduce((s, x) => s + x.dur + GAP, 0);
   // 不知道多长的歌不会自己放完
   while (list[i].dur > 0 && p >= list[i].dur) {
     if (mode === 'order' && i === list.length - 1) return at(i, list[i].dur, { playing: false, done: true });

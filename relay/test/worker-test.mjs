@@ -31,7 +31,7 @@ const post = (key, at = base) => fetch(at + '/v1/rooms', { method: 'POST', heade
 
 const { base, stop } = await serve(KEY);
 try {
-  assert.deepEqual(await (await fetch(base + '/v1/health')).json(), { ok: true, v: 1, can: ['list', 'modes'], ready: true });
+  assert.deepEqual(await (await fetch(base + '/v1/health')).json(), { ok: true, v: 1, can: ['list', 'modes', 'roles', 'vote', 'shuffle', 'chat'], ready: true });
   assert.match(await (await fetch(base + '/r/ABCDEFGH2345')).text(), /粘贴进去就能进房/);
   assert.equal((await post('nope')).status, 403); assert.equal((await post()).status, 403); assert.equal((await fetch(base + '/v1/rooms')).status, 405);
   const made = await (await post(KEY)).json(); assert.match(made.code, /^[2-9A-Z]{12}$/);
