@@ -409,26 +409,26 @@
       "id": "qqmusic",
       "name": "QQ 音乐",
       "type": "source",
-      "version": "1.11.0",
+      "version": "1.12.0",
       "author": "NEKOPLAY",
-      "desc": "QQ 音乐音源：搜索、QRC 逐字歌词、日推与私人 FM",
+      "desc": "QQ 音乐音源：搜索、QRC 逐字歌词、日推与历史日推、私人 FM（可选电台模式）与心动模式",
       "minHost": "0.7.1",
       "permissions": "network, storage",
       "url": "qqmusic.js",
-      "sha256": "3af14342cab52b5614a3b45fb7dcf7b39634e81060e0e430edc0abd568bcdebd",
+      "sha256": "1a929e284d446fbc5bfb58eead65d2a05f2af9dfe306a75665bb0346f13a4a02",
       "api": 4,
-      "details": "单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词\n私人 FM（登录后走「猜你喜欢」）、每日30首、个性化推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选\n评论 / 楼中楼 / 点赞 / 发表，相似推荐\n个人主页、听歌排行与播放上报",
+      "details": "单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索，QRC 逐字歌词\n私人 FM（登录后走「猜你喜欢」，可以选电台模式、标不喜欢）、每日30首和历史日推、心动模式、个性化推荐歌单\n歌单广场、新碟新歌、排行榜、电台、MV 精选，相似推荐\n评论 / 楼中楼 / 点赞 / 发表\n登录后同步歌单、喜欢、收藏和云盘；改自己歌单的名称、简介、封面和曲目顺序\n会员账号默认沿用登录账号；也可以单独扫码登录另一个自己的号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库（设置 → 播放 → 账号）\n个人主页和会员标识、关注与粉丝、听歌排行与播放上报\n尝鲜：账号最近播放（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）",
       "screenshots": [
         "screenshots/qqmusic-1.jpg"
       ],
       "i18n": {
         "en": {
           "name": "QQ Music",
-          "desc": "QQ Music source: search, QRC word-by-word lyrics, daily picks and personal FM"
+          "desc": "QQ Music source: search, QRC word-by-word lyrics, daily picks and their history, personal FM (with radio modes) and heartbeat mode"
         },
         "ja": {
           "name": "QQ 音楽",
-          "desc": "QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめ、パーソナル FM"
+          "desc": "QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめとその履歴、パーソナル FM（ラジオモード選択可）、ハートビートモード"
         }
       }
     },

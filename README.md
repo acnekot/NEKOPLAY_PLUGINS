@@ -66,6 +66,12 @@ node netease-test.mjs
 node netease-route-test.mjs
 ```
 
+   改了 `qqmusic.js` 再跑这个（假服务，不联网，样本按公开资料写，没有真账号数据）：
+
+```bash
+node qqmusic-test.mjs
+```
+
 5. CI 还会拉本体仓库，把每个插件装进本体真实的插件运行环境（QuickJS + 本体接口）跑一遍：装得上、跑得起来、浮窗在播放中和空闲两种状态下都算得出合法节点树、`nk.host.has()` 探测的能力名和声明的权限名本体认得。本地跑法（本体仓库放在旁边）：
 
 ```bash
