@@ -18,7 +18,7 @@
 // @details 登录后同步歌单、喜欢、收藏和云盘；改自己歌单的名称、简介、封面和曲目顺序
 // @details 会员账号默认沿用登录账号；也可以单独扫码登录另一个自己的号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库（设置 → 播放 → 账号）
 // @details 个人主页和会员标识、关注与粉丝、听歌排行与播放上报
-// @details 尝鲜：账号最近播放（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
+// @details 尝鲜：账号最近播放、看私信（只能看，回复要到 QQ 音乐 App），在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY
 // @screenshots screenshots/qqmusic-1.jpg
 // @api 4
 // @search track,album,artist,playlist,user,lyric
@@ -329,6 +329,33 @@ async function recentRaw() {
   return ((d.data && d.data.songList) || d.songList || []).filter(Boolean);
 }
 
+// ---------- 私信（只读） ----------
+// 发送要填的消息类型编号没有找到资料，填错了会发出别的东西，所以不提供发送。内容不写日志
+let dmTail = null;
+const dmSession = {}, dmAt = {};
+const msOf = (t) => { const n = Number(t) || 0; return n > 1e14 ? Math.floor(n / 1000) : n > 1e12 ? n : n * 1000; };
+/** 一条私信的内容：有标题的当网页卡片，只有图的当图片，别的当文字；debug 里只有类型和有哪些字段 */
+function dmBody(x) {
+  const m = (x && x.meta_data) || {}, title = str(m, 'title'), text = str(m, 'content'), pic = https(str(m, 'pic')), out = { text };
+  if (title) { out.text = ''; out.link = { title, sub: text, cover: pic, url: https(str(m, 'url')) }; } else if (pic) out.image = { url: pic, w: Number(m.width) || 0, h: Number(m.height) || 0 };
+  if (!out.text && !out.link && !out.image) out.text = '[这条要到 QQ 音乐 App 里看]';
+  if (!text || out.link || out.image) out.debug = ['msg_type', 'show_type'].map((k) => k + '=' + (Number(x && x[k]) || 0)).join(' ') + ' biz_type=' + (Number(m.biz_type) || 0) + ' 有：' + Object.keys(m).filter((k) => m[k] && /^\w{1,30}$/.test(k)).join(',');
+  return out;
+}
+async function dmSessions(first) {
+  if (first) dmTail = null; else if (!dmTail) return { items: [], more: false };
+  const d = await read('music.privateMsg.PrivateMsgRead', 'GetSessionList', Object.assign({ last_id: '', order: 1, size: 20, last_time: 0, from: 0, FansFlag: 1 }, dmTail || {}));
+  const l = d.sessions || [], end = l[l.length - 1];
+  dmTail = Number(d.has_more) === 1 && end ? { last_id: String(end.session_id || ''), last_time: Number(end.sort_time) || 0 } : null;
+  const items = l.map((x) => {
+    const u = x.user || {}, uid = uidOf(str(u, 'encrypt_uin', 'uin')); if (!uid) return null;
+    dmSession[uid] = String(x.session_id || '');
+    const n = x.new_msg || {}, b = dmBody(n);
+    return { user: { uid, name: str(u, 'nick') || 'QQ 音乐用户', avatar: https(str(u, 'avatar')) }, text: b.link ? '[链接] ' + b.link.title : b.image ? '[图片]' : b.text, time: msOf(n.time || x.sort_time), unread: Number(x.new_msg_cnt) || 0 };
+  }).filter(Boolean);
+  return { items, more: !!dmTail };
+}
+
 // ---------- 自己的歌单 ----------
 /** 歌单号 → 目录号（改歌单的接口认后者）；[fresh] 时重新读一遍，删歌单前用，免得删错 */
 async function dirIdOf(id, fresh) {
@@ -461,7 +488,8 @@ async function finish(d, type, ctx) {
 function forget() {
   feedCache = null; fmStarted = false; appRest = 0; likedMids = null; askedMe = false; loginDead = false; asked.login = 0;
   nk.store.set('fmSeen', null); nk.store.set('streamLog', null);
-  Object.keys(myDirIds).forEach((k) => delete myDirIds[k]);
+  dmTail = null;
+  [myDirIds, dmSession, dmAt].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
 }
 
 // ---------- QRC 逐字歌词解密（基于 MIT 协议开源库 qrc-decoder / Copyright (c) apoint123 + 纯 JS RFC 1951 Inflate） ----------
@@ -818,6 +846,8 @@ nk.register({
   // 宿主媒体规则：封面缩略图尺寸参数（宿主 0.6.9+ 读取）
   media: [
     { hosts: ['gtimg.cn'], image: { from: 'R500x500', to: 'R{s}x{s}', sizes: [150, 300, 500, 800] } },
+    // 私信里的图片、头像和活动链接只认腾讯自己的这几个域名
+    { hosts: ['qpic.cn', 'qlogo.cn', 'qq.com'], headers: { Referer: 'https://y.qq.com/' } },
   ],
   // ---------- 搜索 ----------
   async search(q, type, page) {
@@ -1355,6 +1385,21 @@ nk.register({
     const ms = (n) => (n > 1e12 ? n : n * 1000);
     return (await recentRaw()).map((x) => Object.assign(song(x.track || x), { playedAt: ms(Number(x.lastTime) || 0), device: '' })).filter((t) => t.id && t.playedAt)
       .sort((a, b) => b.playedAt - a.playedAt).slice(0, Math.max(1, Number(limit) || 300));
+  },
+  // ---------- 私信（宿主 account.messages，只读：没有 sendMessage） ----------
+  async messageThreads(offset) { mustLogin(); return dmSessions(!offset); },
+  async messages(uid, before, limit) {
+    const c = mustLogin(), at = dmAt[uid] || (dmAt[uid] = {});
+    if (!dmSession[uid]) await dmSessions(true);
+    // 往前翻要带手上最早那条的编号，不认识这个时间就当翻完了
+    if (before && !at[before]) return { items: [], more: false };
+    const d = await read('music.privateMsg.PrivateMsgRead', 'GetMessage', Object.assign({ order: 1, size: Math.max(1, Math.min(Number(limit) || 30, 50)), flag: 0, last_id: before ? at[before] : '' }, dmSession[uid] ? { session_id: dmSession[uid] } : { user_id: String(uid) }));
+    const items = (d.messages || []).map((x) => {
+      const from = x.from_user || {}, who = str(from, 'encrypt_uin'), time = msOf(x.time);
+      if (x.id) at[time] = String(x.id);
+      return Object.assign({ id: String(x.id || ''), mine: who ? who === c.euin : str(from, 'uin') === String(c.id), time }, dmBody(x));
+    });
+    return { items, more: Number(d.has_more) === 1 && items.length > 0 };
   },
   /** 云盘里能对上曲库的歌；只有文件、没有歌曲编号的放不了，不列 */
   async cloud() {

@@ -253,6 +253,19 @@ const tests = {
     assert.deepEqual(plain(await x.s.recentPlays(300)).map((t) => [t.id, t.playedAt]), [['m2', 1798290000000], ['m1', 1798280000000]]); assert.deepEqual(plain(x.log[0].param), { type: 2, updateTime: 0 });
     assert.deepEqual(plain(await load({ GetPlayRecentlyInfo: { code: -300 } }).s.recentPlays(300)), []);
   },
+  async 私信_只看() {
+    const you = { encrypt_uin: 'U1', nick: '乙', avatar: 'http://thirdqq.qlogo.cn/a.jpg' }, me = { encrypt_uin: 'meEUIN' };
+    const x = load({ GetSessionList: (p) => (p.last_id ? { sessions: [{ session_id: 'S2', user: { encrypt_uin: 'U2', nick: '丙' }, new_msg: { meta_data: { pic: 'http://a.qpic.cn/x' }, time: 1798280000 }, new_msg_cnt: 0 }], has_more: 0 }
+      : { sessions: [{ session_id: 'S1', user: you, new_msg: { meta_data: { content: '在吗' }, time: 1798290000 }, new_msg_cnt: 2, sort_time: 77 }], has_more: 1 }),
+      GetMessage: (p) => (p.last_id ? { messages: [{ id: 'm0', from_user: you, time: 1798280000, meta_data: { title: '活动', content: '说明', url: 'https://y.qq.com/x' } }], has_more: 0 }
+        : { messages: [{ id: 'm2', from_user: me, time: 1798290000, meta_data: { content: '在' } }, { id: 'm1', from_user: you, time: 1798285000, msg_type: 9, meta_data: { biz_id: '秘密' } }], has_more: 1 }) });
+    const a = plain(await x.s.messageThreads(0, 30)); assert.deepEqual(a, { items: [{ user: { uid: 'U1', name: '乙', avatar: 'https://thirdqq.qlogo.cn/a.jpg' }, text: '在吗', time: 1798290000000, unread: 2 }], more: true });
+    const b = plain(await x.s.messageThreads(1, 30)); assert.deepEqual([b.items[0].text, b.more, x.log[1].param.last_id, x.log[1].param.last_time], ['[图片]', false, 'S1', 77]);
+    const m = plain(await x.s.messages('U1', 0, 30)); assert.deepEqual(m.items.map((i) => [i.id, i.mine, i.text]), [['m2', true, '在'], ['m1', false, '[这条要到 QQ 音乐 App 里看]']]);
+    assert.ok(m.items[1].debug.includes('msg_type=9') && !m.items[1].debug.includes('秘密'), '排查信息里没有内容'); assert.equal(x.named('GetMessage')[0].param.session_id, 'S1');
+    const old = plain(await x.s.messages('U1', 1798285000000, 30)); assert.equal(x.named('GetMessage')[1].param.last_id, 'm1'); assert.deepEqual([old.items[0].link.title, old.more], ['活动', false]);
+    assert.deepEqual(plain(await x.s.messages('U1', 5, 30)), { items: [], more: false }); assert.equal(x.s.sendMessage, undefined);
+  },
   async 云盘() {
     const x = load({ GetMatchAudio: (p) => (p.page_no === 1 ? { info_list: [{ song_info: T('m1', 11) }, { song_info: { mid: '' }, filename: 'eA==' }], has_more: 1 } : { info_list: [{ song_info: T('m2', 12) }], has_more: 0 }) });
     assert.deepEqual(plain(await x.s.cloud()).map((t) => t.id), ['m1', 'm2']);
