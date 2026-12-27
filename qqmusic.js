@@ -3,24 +3,31 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.11.0
+// @version 1.12.0
 // @minHost 0.7.1
 // @permissions network, storage
+// @playbackSession vip
 // @author NEKOPLAY
-// @desc QQ 音乐音源：搜索、QRC 逐字歌词、日推与私人 FM
-// @desc:en QQ Music source: search, QRC word-by-word lyrics, daily picks and personal FM
-// @desc:ja QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめ、パーソナル FM
-// @details 单曲 / 专辑 / 歌手 / 歌单搜索，QRC 逐字歌词
-// @details 私人 FM（登录后走「猜你喜欢」）、每日30首、个性化推荐歌单、歌单广场、新碟新歌、排行榜、MV 精选
-// @details 评论 / 楼中楼 / 点赞 / 发表，相似推荐
-// @details 个人主页、听歌排行与播放上报
+// @desc QQ 音乐音源：搜索、QRC 逐字歌词、日推与历史日推、私人 FM（可选电台模式）与心动模式
+// @desc:en QQ Music source: search, QRC word-by-word lyrics, daily picks and their history, personal FM (with radio modes) and heartbeat mode
+// @desc:ja QQ 音楽の音源：検索、QRC 逐語歌詞、デイリーおすすめとその履歴、パーソナル FM（ラジオモード選択可）、ハートビートモード
+// @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索，QRC 逐字歌词
+// @details 私人 FM（登录后走「猜你喜欢」，可以选电台模式、标不喜欢）、每日30首和历史日推、心动模式、个性化推荐歌单
+// @details 歌单广场、新碟新歌、排行榜、电台、MV 精选，相似推荐
+// @details 评论 / 楼中楼 / 点赞 / 发表
+// @details 登录后同步歌单、喜欢、收藏和云盘；改自己歌单的名称、简介、封面和曲目顺序
+// @details 会员账号默认沿用登录账号；也可以单独扫码登录另一个自己的号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库（设置 → 播放 → 账号）
+// @details 个人主页和会员标识、关注与粉丝、听歌排行与播放上报
+// @details 尝鲜：账号最近播放、看私信（只能看，回复要到 QQ 音乐 App），在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY
 // @screenshots screenshots/qqmusic-1.jpg
 // @api 4
-// @search track,album,artist,playlist
+// @search track,album,artist,playlist,user,lyric
 //
-// 接口说明见 docs/plugin-api.md。协议笔记见 docs/qq-protocol.md（只记事实，不含第三方代码）。
+// 接口说明见本体仓库 docs/plugin-api.md。协议笔记见本体仓库 docs/qq-protocol.md（只记事实，不含第三方代码）。
+// 登录后才有的功能是照公开资料里的接口事实写的，没有用真账号核对过：返回对不上时按「没有」处理或报错，不编数据。
 
-const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg';
+const VERSION = '1.12.0';
+const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg', GATE_SIGNED = 'https://u.y.qq.com/cgi-bin/musics.fcg';
 const CDN = 'https://isure.stream.qqmusic.qq.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -32,7 +39,9 @@ function hash33(s, h0) {
   for (let i = 0; i < s.length; i++) h = ((h << 5n) + h + BigInt(s.charCodeAt(i))) & M;
   return Number(h & 2147483647n);
 }
-function guid() {
+/** 设备号：平时用本机存的随机数；隔离环境里读不到本机存储，按会员账号算一个固定的，免得每放一首歌都像换了一台设备 */
+function guid(as) {
+  if (as) return nk.md5('nekoplay:' + as.id);
   let g = nk.store.get('guid');
   if (!g) { g = Array.from({ length: 32 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join(''); nk.store.set('guid', g); }
   return g;
@@ -58,34 +67,72 @@ function cookieHeader(c) {
   return parts.join('; ');
 }
 
-/** 调网关：返回 req_0.data */
-async function call(module, method, param, extraComm) {
-  const c = cred();
-  const comm = { ct: 19, cv: 2201, platform: '', chid: '0', guid: guid().toUpperCase(), g_tk: c ? hash33(c.key, 5381) : 5381 };
+const EXPIRED = [1000, 104400, 104401];
+/** QQ 明确回了错误码（区别于网络问题）：code 留给上面判断要不要换身份再问 */
+function refused(code) {
+  const e = new Error(EXPIRED.includes(code) ? 'QQ 音乐登录已过期，请重新登录' : code === 2001 ? '触发 QQ 音乐风控，稍后再试或先登录' : 'QQ 音乐接口错误（' + code + '）');
+  e.qq = code; return e;
+}
+const pcHeaders = (c) => Object.assign({ 'User-Agent': UA, Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com' }, c ? { Cookie: cookieHeader(c) } : {});
+function pcComm(c, as) {
+  const comm = { ct: 19, cv: 2201, platform: '', chid: '0', guid: guid(as).toUpperCase(), g_tk: c ? hash33(c.key, 5381) : 5381 };
   if (c) {
     Object.assign(comm, { uin: c.id, qq: String(c.id), authst: c.key, tmeLoginType: c.type });
     if (c.openid) comm.openid = c.openid;
   }
-  Object.assign(comm, extraComm || {});
-  const headers = { 'User-Agent': UA, Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com' };
-  if (c) headers.Cookie = cookieHeader(c);
-  const r = await nk.http({ url: GATE, json: { comm, req_0: { module, method, param } }, headers });
+  return comm;
+}
+function unpack(r) {
   if (r.status !== 200) throw new Error('QQ 音乐服务返回 ' + r.status);
   const r0 = r.json().req_0 || {};
-  const code = r0.code || 0;
-  if (code === 1000) throw new Error('QQ 音乐登录已过期，请重新登录');
-  if (code === 2001) throw new Error('触发 QQ 音乐风控，稍后再试或先登录');
-  if (code !== 0) throw new Error('QQ 音乐接口错误（' + code + '）');
+  if (r0.code) throw refused(r0.code);
   return r0.data || {};
+}
+/** 调网关（电脑版身份）：返回 req_0.data；[as] 是单独登录的会员账号，不给就是登录账号 */
+async function call(module, method, param, extraComm, as) {
+  const c = as || cred();
+  return unpack(await nk.http({ url: GATE, json: { comm: Object.assign(pcComm(c, as), extraComm || {}), req_0: { module, method, param } }, headers: pcHeaders(c) }));
+}
+
+// 手机版身份：最近播放、历史日推、电台模式、云盘这些只有手机 App 里有的功能用它。只带登录信息和本机随机设备号，不编设备指纹
+const APP_VER = 14090008;
+async function callApp(module, method, param, as) {
+  const c = as || cred(), dev = guid(as);
+  const comm = { ct: 11, cv: APP_VER, v: APP_VER, chid: '10003505', tmeAppID: 'qqmusic', OpenUDID: dev, udid: dev };
+  const headers = { 'User-Agent': 'QQMusic ' + APP_VER + '(android 14)' };
+  if (c) { Object.assign(comm, { qq: String(c.id), authst: c.key, tmeLoginType: String(c.type) }); headers.Cookie = cookieHeader(c); }
+  return unpack(await nk.http({ url: GATE, json: { comm, req_0: { module, method, param } }, headers }));
+}
+// 手机版身份不认这次登录时歇十分钟，期间直接用电脑版身份
+let appRest = 0;
+const appOn = () => Date.now() >= appRest;
+/** 读数据：先用手机版身份问，被拒了换电脑版身份再问一次。网络不通换身份也没用，照常抛 */
+async function read(module, method, param) {
+  if (!appOn()) return call(module, method, param);
+  try { return await callApp(module, method, param); } catch (e) {
+    if (!e.qq) throw e;
+    const d = await call(module, method, param);
+    if (EXPIRED.includes(e.qq) || e.qq === 2001) appRest = Date.now() + 10 * 60000;
+    return d;
+  }
+}
+/** 改数据：只发一次，不换身份重发 */
+const write = (module, method, param) => (appOn() ? callApp : call)(module, method, param);
+function mustLogin() { const c = cred(); if (!c) throw new Error('请先登录 QQ 音乐'); return c; }
+/** 歌单、收藏这类接口的结果码：0 是成功，字段名各写各的 */
+function okRet(d, what) {
+  const n = Number([d.retCode, d.Retcode, d.SubCode, d.result].find((x) => typeof x === 'number')) || 0;
+  if (n) throw new Error(what + '（' + n + '）');
+  return d;
 }
 
 // 歌曲 mid → 文件信息 / 试听 mid / 是否会员歌 / 数字 id；歌单分类、评论 CmId 与自建歌单 dirId 缓存
-const files = {}, trials = {}, vip = {}, ids = {}, alIds = {}, myDirIds = {}, catIds = {}, cmIds = {};
+const files = {}, trials = {}, vip = {}, ids = {}, types = {}, alIds = {}, myDirIds = {}, catIds = {}, cmIds = {}, cmSeq = {}, totals = {};
 function song(s0) {
   const s = s0.songInfo || s0;
   const mid = s.mid || s.songmid;
   if (s.file) files[mid] = s.file;
-  if (s.id) ids[mid] = s.id;
+  if (s.id) { ids[mid] = s.id; types[mid] = Number(s.type) || 0; }
   if (s.vs && s.vs[0]) trials[mid] = s.vs[0];
   const sw = s.action && typeof s.action.switch === 'number' ? s.action.switch : null;
   vip[mid] = !!((s.pay && s.pay.pay_play === 1) || (sw !== null && (sw & 2) === 0));
@@ -103,7 +150,18 @@ function song(s0) {
 // ---------- 搜索 ----------
 function searchId() { return String(Math.floor(Math.random() * 20 + 1) * 18014398509481984 + Math.floor(Math.random() * 4194305) * 4294967296 + Date.now() % 86400000); }
 async function searchRaw(q, type, page) {
-  const d = await call('music.search.SearchCgiService', 'DoSearchForQQMusicDesktop', { searchid: searchId(), query: q, search_type: type, num_per_page: 30, page_num: page || 1, highlight: 0, grp: 1 });
+  // 歌词（7）和用户（8）只有手机版搜索有；别的走电脑版搜索，被拒了换手机版再搜一次
+  if (type === 7 || type === 8) return searchApp(q, type, page);
+  try {
+    const d = await call('music.search.SearchCgiService', 'DoSearchForQQMusicDesktop', { searchid: searchId(), query: q, search_type: type, num_per_page: 30, page_num: page || 1, highlight: 0, grp: 1 });
+    return d.body || {};
+  } catch (e) {
+    if (!e.qq) throw e;
+    try { return await searchApp(q, type, page); } catch (e2) { throw e; }
+  }
+}
+async function searchApp(q, type, page) {
+  const d = await callApp('music.search.SearchCgiService', 'DoSearchForQQMusicMobile', { searchid: searchId(), query: q, search_type: type, num_per_page: 20, page_num: page || 1, highlight: false, grp: true, selectors: {}, vec_selectors: [] });
   return d.body || {};
 }
 
@@ -123,7 +181,7 @@ function feedCards(d) {
   return out;
 }
 // 私人 FM：第一批之后接着要；最近出过的歌不再重复给（只记最近 200 首）
-let fmStarted = false;
+let fmStarted = false, likedMids = null, askedMe = false;
 function fmFresh(list) {
   const seen = nk.store.get('fmSeen') || [];
   const s = {}; seen.forEach(id => { s[id] = 1; });
@@ -142,30 +200,224 @@ const FMTS = [
   { p: 'F000', ext: 'flac', size: 'size_flac', kbps: 0, level: 'lossless' },
   { p: 'RS01', ext: 'flac', size: 'size_hires', kbps: 0, level: 'hires' },
 ];
-async function details(mids) {
-  const d = await call('music.trackInfo.UniformRuleCtrl', 'CgiGetTrackInfo', { mids, types: mids.map(() => 0), modify_stamp: mids.map(() => 0), ctx: 0, client: 1 });
+async function details(mids, as) {
+  const d = await call('music.trackInfo.UniformRuleCtrl', 'CgiGetTrackInfo', { mids, types: mids.map(() => 0), modify_stamp: mids.map(() => 0), ctx: 0, client: 1 }, null, as);
   return (d.tracks || []).map(song);
 }
-async function vkey(mid, filename) {
-  const c = cred();
+/** 最近几次取歌要的和给的音质，只进排查信息，不带歌名和编号 */
+function noteStream(want, got) { nk.store.set('streamLog', (nk.store.get('streamLog') || []).concat({ at: Date.now(), want, got: got ? got.level : '没给' }).slice(-10)); }
+async function vkey(mid, filename, as) {
+  const c = as || cred();
   const baseParam = {
     uin: c ? String(c.id) : '0',
     filename: [filename],
-    guid: guid().toUpperCase(),
+    guid: guid(as).toUpperCase(),
     songmid: [mid],
     songtype: [0],
     ctx: 1,
     loginflag: c ? 1 : 0,
     platform: '20',
   };
-  let info = ((await call('music.vkey.GetVkey', 'UrlGetVkey', baseParam)).midurlinfo || [])[0] || {};
+  let info = ((await call('music.vkey.GetVkey', 'UrlGetVkey', baseParam, null, as)).midurlinfo || [])[0] || {};
   if (!info.purl && c) {
     try {
-      const alt = ((await call('vkey.GetVkeyServer', 'CgiGetVkey', baseParam)).midurlinfo || [])[0] || {};
+      const alt = ((await call('vkey.GetVkeyServer', 'CgiGetVkey', baseParam, null, as)).midurlinfo || [])[0] || {};
       if (alt.purl) info = alt;
     } catch (e) {}
   }
   return info;
+}
+
+/** 数字 id 缺的先查出来（收藏、歌单、评论这些接口不认 mid） */
+async function needIds(mids) { const l = [...new Set(mids)].filter((m) => !ids[m]); for (let i = 0; i < l.length; i += 100) await details(l.slice(i, i + 100)); }
+const songRef = (m) => ({ songId: Number(ids[m]), songType: types[m] || 0 });
+
+// ---------- 登录账号和会员账号 ----------
+const LEVELS = ['standard', 'higher', 'exhigh', 'lossless', 'hires'];
+const hasVipSlot = nk.host.has('auth.slot') && nk.host.has('source.sessions');
+/** 要这一档时，这首歌按它自己有的文件最高能给到第几档；没有文件信息时不知道，给 -1 */
+function topOf(mid, quality) {
+  const f = files[mid] || {}; let top = -1;
+  FMTS.forEach((m) => { const n = LEVELS.indexOf(m.level); if (n <= quality && f[m.size] > 0) top = Math.max(top, n); });
+  return top;
+}
+/** 从想要的音质往下试，拿到完整的就停；[as] 见 call */
+async function fullStream(mid, quality, as) {
+  if (!files[mid]) await details([mid], as);
+  const f = files[mid] || {}, media = f.media_mid || mid + mid;
+  for (let i = Math.min(Math.max(quality + 1, 1), FMTS.length - 1); i >= 0; i--) {
+    const m = FMTS[i];
+    if (m.size in f && !(f[m.size] > 0) && i > 0) continue;
+    const info = await vkey(mid, `${m.p}${media}.${m.ext}`, as);
+    if (info.purl) return { url: CDN + info.purl, ext: m.ext, kbps: m.kbps, level: m.level };
+  }
+  return null;
+}
+/** 会员账号用谁：login 沿用登录账号（默认），own 单独扫码登录的那个 */
+const vipFrom = () => (hasVipSlot && nk.store.get('vipFrom') === 'own' ? 'own' : 'login');
+/** 单独登录的凭证：本体从系统密钥库里取出来交给回调的，字段不全当没登录 */
+function vipCred(ctx) { const c = ctx && ctx.credential, id = c && uinOf(c.id); return id && typeof c.key === 'string' && c.key ? Object.assign({}, c, { id }) : null; }
+/** 这个账号的登录还有没有效：两种身份都说过期才算失效（失效了本体会删掉会员账号的凭证），没问清楚就抛 */
+async function alive(as) {
+  let last;
+  for (const ask of [callApp, (m, f, p) => call(m, f, p, null, as)]) {
+    try { await ask('music.UserInfo.userInfoServer', 'GetLoginUserInfo', {}, as); return true; } catch (e) { if (!EXPIRED.includes(e.qq)) last = e; }
+  }
+  if (last) throw last;
+  return false;
+}
+// 设置页上的头像和名字：登录账号的就在凭证里；会员账号的存着上次看到的，隔十分钟悄悄问一次，变了才重画
+const ASK_REST = 10 * 60000, asked = { login: 0, vip: 0 };
+let loginDead = false, vipRev;
+async function askLogin() {
+  if (Date.now() - asked.login < ASK_REST) return;
+  asked.login = Date.now();
+  try { const c = cred(), dead = !(await alive()); if ((cred() || {}).key === c.key && dead !== loginDead) { loginDead = dead; nk.ui.refresh(); } } catch (e) { asked.login = Date.now() - ASK_REST + 60000; }
+}
+async function askVip() {
+  if (Date.now() - asked.vip < ASK_REST) return;
+  asked.vip = Date.now();
+  try {
+    const rev = vipRev, x = await nk.auth.profile('vip'), old = nk.store.get('vipCard') || {};   // 登录失效时本体会改会话状态，页面跟着重画
+    if (x && rev === vipRev && (x.name !== old.name || (x.avatar || '') !== old.avatar)) { nk.store.set('vipCard', { name: x.name, avatar: x.avatar || '' }); nk.ui.refresh(); }
+  } catch (e) { asked.vip = Date.now() - ASK_REST + 60000; }
+}
+function dropVipCard() { nk.store.set('vipCard', null); asked.vip = 0; }
+/** 排查信息：没有账号、歌曲和人的编号 */
+function debugInfo() {
+  const c = cred(), clock = (ms) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  return ['QQ 音乐 ' + VERSION, '登录账号：' + (c ? (c.type === 1 ? '微信' : 'QQ') + (c.euin ? '' : '，没拿到主页编号') : '没登录'), '会员账号：' + VIP_FROM.find((x) => x.value === vipFrom()).label,
+    '手机版身份：' + (appOn() ? '可用' : '歇着，' + clock(appRest) + ' 后再试')]
+    .concat((nk.store.get('streamLog') || []).map((x) => clock(x.at) + ' 登录账号取歌 要 ' + (LEVELS[x.want] || x.want) + ' 给 ' + x.got)).join('\n');
+}
+const VIP_FROM = [{ value: 'login', label: '沿用登录账号' }, { value: 'own', label: '单独登录' }];
+
+// ---------- 用户 ----------
+// QQ 音乐里别人的号是加密的（encrypt uin），自己的两种都有：本体认的是登录时的号，评论、粉丝列表里给的是加密的
+const str = (o, ...keys) => { for (const k of keys) if (o && (typeof o[k] === 'string' && o[k].trim() || typeof o[k] === 'number' && o[k])) return String(o[k]).trim(); return ''; };
+async function homepage(uid, as) {
+  const c = as || cred();
+  const r = await nk.http({ url: `https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&userid=${encodeURIComponent(uid)}&reqfrom=1&format=json`, headers: Object.assign({ 'User-Agent': UA, Referer: 'https://y.qq.com/' }, c ? { Cookie: cookieHeader(c) } : {}) });
+  return (r.json() || {}).data || {};
+}
+const isMe = (uid) => { const c = cred(); return !!c && (String(uid) === String(c.id) || (!!c.euin && String(uid) === c.euin)); };
+/** 列表里出现自己时换回登录时的号，本体才认得出「这是我」 */
+const uidOf = (euin) => { const c = cred(); return c && c.euin && c.euin === euin ? String(c.id) : String(euin || ''); };
+async function euinOf(uid) {
+  const c = cred();
+  if (!isMe(uid)) return /^\d+$/.test(String(uid)) ? str((await homepage(uid)).creator, 'encrypt_uin') : String(uid);
+  if (c.euin) return c.euin;
+  return ((await fetchProfile(c)) || {}).euin || '';
+}
+/** 关注的人 / 关注的歌手 / 粉丝的一页 */
+async function relations(method, host, from, size, pos) {
+  const p = { HostUin: host, From: from || 0, Size: size || 30, FromPos: pos || '' };
+  if (method !== 'GetFansList') p.MID = '';
+  const d = await read('music.concern.RelationList', method, p);
+  if (d.LockFlag) throw new Error('对方没有公开这个列表');
+  const items = (d.List || []).map((x) => {
+    const mid = str(x, 'MID', 'SingerMid'), name = str(x, 'Name');
+    if (mid) return { kind: 'artist', id: 'ar' + mid, name, cover: https(x.AvatarUrl || x.Pic || '') || singerPic(mid) };
+    const eu = str(x, 'EncUin'); return eu ? { uid: uidOf(eu), name, avatar: https(x.AvatarUrl || ''), signature: str(x, 'Desc') } : null;
+  }).filter(Boolean);
+  return { items, more: !!d.HasMore && (d.List || []).length > 0, pos: d.LastPos === undefined || d.LastPos === null ? '' : d.LastPos, got: (d.List || []).length };
+}
+
+/** 账号最近播放的歌；一首都没有时内层的结果码是 -300 */
+async function recentRaw() {
+  const d = await read('music.musicasset.PlayRecentlyRead', 'GetPlayRecentlyInfo', { type: 2, updateTime: 0 });
+  return ((d.data && d.data.songList) || d.songList || []).filter(Boolean);
+}
+
+// ---------- 私信（只读） ----------
+// 发送要填的消息类型编号没有找到资料，填错了会发出别的东西，所以不提供发送。内容不写日志
+let dmTail = null;
+const dmSession = {}, dmAt = {};
+const msOf = (t) => { const n = Number(t) || 0; return n > 1e14 ? Math.floor(n / 1000) : n > 1e12 ? n : n * 1000; };
+/** 一条私信的内容：有标题的当网页卡片，只有图的当图片，别的当文字；debug 里只有类型和有哪些字段 */
+function dmBody(x) {
+  const m = (x && x.meta_data) || {}, title = str(m, 'title'), text = str(m, 'content'), pic = https(str(m, 'pic')), out = { text };
+  if (title) { out.text = ''; out.link = { title, sub: text, cover: pic, url: https(str(m, 'url')) }; } else if (pic) out.image = { url: pic, w: Number(m.width) || 0, h: Number(m.height) || 0 };
+  if (!out.text && !out.link && !out.image) out.text = '[这条要到 QQ 音乐 App 里看]';
+  if (!text || out.link || out.image) out.debug = ['msg_type', 'show_type'].map((k) => k + '=' + (Number(x && x[k]) || 0)).join(' ') + ' biz_type=' + (Number(m.biz_type) || 0) + ' 有：' + Object.keys(m).filter((k) => m[k] && /^\w{1,30}$/.test(k)).join(',');
+  return out;
+}
+async function dmSessions(first) {
+  if (first) dmTail = null; else if (!dmTail) return { items: [], more: false };
+  const d = await read('music.privateMsg.PrivateMsgRead', 'GetSessionList', Object.assign({ last_id: '', order: 1, size: 20, last_time: 0, from: 0, FansFlag: 1 }, dmTail || {}));
+  const l = d.sessions || [], end = l[l.length - 1];
+  dmTail = Number(d.has_more) === 1 && end ? { last_id: String(end.session_id || ''), last_time: Number(end.sort_time) || 0 } : null;
+  const items = l.map((x) => {
+    const u = x.user || {}, uid = uidOf(str(u, 'encrypt_uin', 'uin')); if (!uid) return null;
+    dmSession[uid] = String(x.session_id || '');
+    const n = x.new_msg || {}, b = dmBody(n);
+    return { user: { uid, name: str(u, 'nick') || 'QQ 音乐用户', avatar: https(str(u, 'avatar')) }, text: b.link ? '[链接] ' + b.link.title : b.image ? '[图片]' : b.text, time: msOf(n.time || x.sort_time), unread: Number(x.new_msg_cnt) || 0 };
+  }).filter(Boolean);
+  return { items, more: !!dmTail };
+}
+
+// ---------- 自己的歌单 ----------
+/** 歌单号 → 目录号（改歌单的接口认后者）；[fresh] 时重新读一遍，删歌单前用，免得删错 */
+async function dirIdOf(id, fresh) {
+  if (id === 'liked') return 201;
+  const key = String(id);
+  if (fresh || !myDirIds[key]) { delete myDirIds[key]; await ownPlaylists(); }
+  if (!myDirIds[key]) throw new Error('这张歌单不是自己建的，改不了');
+  return myDirIds[key];
+}
+const plPic = (p) => https(['picUrl', 'bigpicUrl', 'bigPicUrl', 'coverUrl', 'logo', 'albumPicUrl'].map((k) => p[k]).find((x) => typeof x === 'string' && x.startsWith('http')));
+async function ownPlaylists() {
+  const d = await call('music.musicasset.PlaylistBaseRead', 'GetPlaylistByUin', { uin: String(mustLogin().id) });
+  return (d.v_playlist || []).map((p) => {
+    if (p.tid && p.dirId) myDirIds[String(p.tid)] = p.dirId;
+    return p.dirId === 201 ? { id: 'liked', name: '我喜欢', count: p.songNum, cover: plPic(p), liked: true, mine: true } : { id: String(p.tid), name: p.dirName, count: p.songNum, cover: plPic(p), mine: true };
+  });
+}
+/** 自己歌单的资料，原样留着没改的几项，存的时候要一起交回去 */
+async function dirInfo(dirId) {
+  const o = (await read('music.srfDissInfo.aiDissInfo', 'uniform_get_Dissinfo', { dirid: dirId, optype: 3, tag: 1, userinfo: 0, pic_dpi: 300 })).dirinfo;
+  if (!o || Number(o.dirid) !== Number(dirId) || typeof o.title !== 'string') throw new Error('没有读到这张歌单的资料');
+  return o;
+}
+async function saveDir(dirId, change) {
+  const o = await dirInfo(dirId), n = Object.assign({ name: o.title, desc: o.desc || '', pic: o.picurl || '' }, change);
+  if ([...n.name].length > 20) throw new Error('QQ 音乐的歌单名最多 20 个字');
+  okRet(await write('music.musicasset.PlaylistBaseWrite', 'EditPlaylist', {
+    dirId, mask: 95, dirNewName: n.name, dirNewDesc: n.desc, dirNewPicUrl: n.pic, dirNewPicUrl2: change.pic ? '' : o.picurl2 || '',
+    dirNewtaglist: (o.tag || []).map((t) => t && t.id).filter(Boolean).join(','), dirShow: Number(o.dir_show) || 1,
+  }), 'QQ 音乐没有保存歌单');
+}
+
+// ---------- 传图片（歌单封面） ----------
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const b64bytes = (a) => { let o = ''; for (let i = 0; i < a.length; i += 3) { const n = (a[i] << 16) | ((a[i + 1] || 0) << 8) | (a[i + 2] || 0); for (let k = 0; k < 4; k++) o += i + k > a.length ? '=' : B64[(n >> (18 - 6 * k)) & 63]; } return o; };
+/** musics.fcg 的请求签名：正文的 SHA-1 挑几位拼起来，算法是公开的 */
+function gateSign(text) {
+  const h = nk.crypto.sha1(text).toUpperCase(), pick = (l) => l.map((i) => h[i]).join('');
+  const mix = [89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121, 179].map((v, i) => v ^ parseInt(h.slice(i * 2, i * 2 + 2), 16));
+  return ('zzc' + pick([23, 14, 6, 36, 16, 7, 19]) + b64bytes(mix).replace(/[+/=]/g, '') + pick([16, 1, 32, 12, 19, 27, 8, 5])).toLowerCase();
+}
+async function fileCall(method, param) {
+  const c = mustLogin(), text = JSON.stringify({ comm: pcComm(c), req_0: { module: 'music.filesys.FileSystem', method, param } });
+  return unpack(await nk.http({ url: GATE_SIGNED + '?sign=' + gateSign(text), method: 'POST', body: text, headers: Object.assign(pcHeaders(c), { 'Content-Type': 'application/json' }) }));
+}
+/** 把 jpg 传到 QQ 音乐给的存储桶，返回图片地址。登录信息不发给存储节点，只用这次给的临时签名 */
+async function uploadPic(jpegBase64) {
+  const pad = /=*$/.exec(jpegBase64)[0].length, size = jpegBase64.length / 4 * 3 - pad;
+  const d = await fileCall('InitUpload', { BusID: 'songlist', Files: [{ FileSha1: nk.crypto.sha1(jpegBase64, 'base64'), FileName: 'cover.jpg', FileSize: size }] });
+  const a = d.AuthInfo || {}, f = (d.Files || [])[0] || {}, bk = (((f.Buckets || [])[0]) || {}).Bucket || {};
+  if (!a.SecretID || !a.SecretKey || !f.ObjectKey || !/^[\w.-]+$/.test(bk.Name || '') || !/^[\w-]+$/.test(bk.Region || '')) throw new Error('QQ 音乐没有给出上传地址');
+  const host = bk.Name + '.cos.' + bk.Region + '.myqcloud.com', path = '/' + String(f.ObjectKey).replace(/^\/+/, '');
+  const now = Math.floor(Date.now() / 1000), span = (Number(a.StartTime) || now - 60) + ';' + (Number(a.ExpiredTime) || now + 600);
+  const sign = nk.crypto.hmac('sha1', nk.crypto.hmac('sha1', a.SecretKey, span), 'sha1\n' + span + '\n' + nk.crypto.sha1('put\n' + path + '\n\nhost=' + host + '\n') + '\n');
+  const headers = { 'Content-Type': 'image/jpeg', Authorization: `q-sign-algorithm=sha1&q-ak=${a.SecretID}&q-sign-time=${span}&q-key-time=${span}&q-header-list=host&q-url-param-list=&q-signature=${sign}` };
+  if (a.Token) headers['x-cos-security-token'] = a.Token;
+  const r = await nk.http({ url: 'https://' + host + path.split('/').map(encodeURIComponent).join('/'), method: 'PUT', bodyBase64: jpegBase64, headers });
+  if (r.status < 200 || r.status >= 300) throw new Error('封面没有传上去（' + r.status + '）');
+  const done = await fileCall('FinishUpload', { BusID: 'songlist', Results: [{ Storage: { Bucket: { Name: bk.Name, Region: bk.Region }, ObjectKey: f.ObjectKey }, UploadResult: 0 }] });
+  const u = (((done.Objects || [])[0]) || {}).Url || {}, url = https(u.CDNURL || u.URL || '');
+  if (!url) throw new Error('封面传上去了，QQ 音乐没有给出图片地址');
+  return url;
 }
 
 // ---------- QQ 扫码登录（照官方电脑版登录框的流程，cookie 按域名保存） ----------
@@ -190,37 +442,55 @@ async function req(url, o) {
   keep(r, host);
   return r;
 }
+/** 网页版的几个老接口，改数据用，只发一次 */
+async function webWrite(url, what) {
+  const r = await nk.http({ url, headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: cookieHeader(cred()) } });
+  if (r.status !== 200) throw new Error('QQ 音乐服务返回 ' + r.status);
+  const j = r.json() || {}, code = Number(j.code);
+  if (EXPIRED.includes(code)) throw refused(code);
+  if (code !== 0) throw new Error(what + '（' + j.code + '）');
+}
 const qs = (o) => Object.keys(o).map(k => k + '=' + encodeURIComponent(o[k])).join('&');
 const REDIRECT = 'https://y.qq.com/portal/wx_redirect.html';
 const WX_APPID = 'wx48db31d50e334801';
 const qrState = (c) => [0, 405].includes(c) ? 'done' : [67, 404].includes(c) ? 'scanned' : [65, 402].includes(c) ? 'expired' : [68, 403].includes(c) ? 'refused' : 'wait';
-/** 换到的凭证存起来，顺便取昵称头像 */
+/** 取昵称、头像和加密的号，存进凭证里 */
 async function fetchProfile(c) {
   if (!c || !c.id) return c;
   try {
-    const r = await nk.http({
-      url: `https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&userid=${c.id}&reqfrom=1&format=json`,
-      headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: `uin=${c.id}; qqmusic_uin=${c.id}; qm_keyst=${c.key}; qqmusic_key=${c.key}; tmeLoginType=${c.type}` },
-    });
-    const cr = ((r.json() || {}).data || {}).creator || {};
-    if (cr.nick || cr.headpic) {
-      const next = Object.assign({}, c, { nick: cr.nick || c.nick, avatar: https(cr.headpic) || c.avatar });
+    const cr = (await homepage(c.id)).creator || {}, now = cred();
+    if (!now || now.key !== c.key) return now || c;   // 等的时候换了账号或退出了：别写回去
+    if (cr.nick || cr.headpic || cr.encrypt_uin) {
+      const next = Object.assign({}, now, { nick: cr.nick || now.nick, avatar: https(cr.headpic) || now.avatar }, cr.encrypt_uin ? { euin: String(cr.encrypt_uin) } : {});
       nk.store.set('cred', next);
       return next;
     }
   } catch (e) {}
   return c;
 }
-async function finish(d, type) {
-  const id = Number(d.musicid || d.str_musicid || 0);
+/** 微信登录的号有 19 位，超过数字能精确表示的范围：留着文字，QQ 号还是数字 */
+const uinOf = (x) => { const t = String(x || '').trim(); return !/^\d+$/.test(t) || /^0+$/.test(t) ? 0 : Number.isSafeInteger(Number(t)) ? Number(t) : t; };
+/** 登录成功：存成登录账号；[ctx] 带槽名时是单独登录的会员账号，凭证交给本体存进系统密钥库，这边不留 */
+async function finish(d, type, ctx) {
+  const id = uinOf(d.str_musicid) || uinOf(d.musicid);
   if (!d.musickey || !id) throw new Error('登录失败：没有拿到凭证');
   const base = { id, key: d.musickey, type };
   if (d.openid) base.openid = d.openid;
   if (d.refresh_key) base.refresh = d.refresh_key;
+  if (d.encryptUin) base.euin = d.encryptUin;
+  if (ctx && ctx.slot) return { state: 'done', credential: base };
+  forget();
   nk.store.set('cred', base);
   await fetchProfile(base);
+  return { state: 'done' };
 }
-
+/** 换账号、退出时清掉上一个账号的缓存 */
+function forget() {
+  feedCache = null; fmStarted = false; appRest = 0; likedMids = null; askedMe = false; loginDead = false; asked.login = 0;
+  nk.store.set('fmSeen', null); nk.store.set('streamLog', null);
+  dmTail = null;
+  [myDirIds, dmSession, dmAt].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
+}
 
 // ---------- QRC 逐字歌词解密（基于 MIT 协议开源库 qrc-decoder / Copyright (c) apoint123 + 纯 JS RFC 1951 Inflate） ----------
 const qrcDecrypt = (() => {
@@ -576,6 +846,8 @@ nk.register({
   // 宿主媒体规则：封面缩略图尺寸参数（宿主 0.6.9+ 读取）
   media: [
     { hosts: ['gtimg.cn'], image: { from: 'R500x500', to: 'R{s}x{s}', sizes: [150, 300, 500, 800] } },
+    // 私信里的图片、头像和活动链接只认腾讯自己的这几个域名
+    { hosts: ['qpic.cn', 'qlogo.cn', 'qq.com'], headers: { Referer: 'https://y.qq.com/' } },
   ],
   // ---------- 搜索 ----------
   async search(q, type, page) {
@@ -598,7 +870,14 @@ nk.register({
       const b = await searchRaw(q, 3, page);
       return ((b.songlist && b.songlist.list) || b.item_songlist || []).map(p => ({ id: String(p.dissid), name: p.dissname, count: p.song_count, cover: https(p.imgurl) }));
     }
-    const b = await searchRaw(q, 0, page);
+    if (type === 'user') {
+      mustLogin();
+      return ((await searchRaw(q, 8, page)).item_user || []).map((u) => ({
+        uid: uidOf(str(u, 'encrypt_uin', 'encryptUin', 'EncryptUin', 'encUin', 'EncUin', 'euin', 'uin')), name: str(u, 'nick', 'nickname', 'name', 'title', 'UserName').replace(/<\/?em>/g, ''),
+        avatar: https(str(u, 'pic', 'avatar', 'avatarUrl', 'AvatarUrl', 'headurl', 'headpic', 'logo')), signature: str(u, 'desc', 'subtitle', 'signature'),
+      })).filter((u) => u.uid && u.name);
+    }
+    const b = await searchRaw(q, type === 'lyric' ? 7 : 0, page);
     return ((b.song && b.song.list) || b.item_song || []).map(song);
   },
   async hotSearch() {
@@ -613,23 +892,36 @@ nk.register({
     return [...new Set(out)].slice(0, 10);
   },
   async details(mids) { return details(mids); },
+  async track(id) { return (await details([String(id)]))[0] || null; },
 
   // ---------- 播放地址：从想要的音质往下试，整首拿不到时放试听 ----------
   async stream(mid, quality) {
-    if (!files[mid]) await details([mid]);
-    const f = files[mid] || {};
-    const media = f.media_mid || mid + mid;
-    for (let i = Math.min(Math.max(quality + 1, 1), FMTS.length - 1); i >= 0; i--) {
-      const m = FMTS[i];
-      if (m.size in f && !(f[m.size] > 0) && i > 0) continue;
-      const info = await vkey(mid, `${m.p}${media}.${m.ext}`);
-      if (info.purl) return { url: CDN + info.purl, ext: m.ext, kbps: m.kbps, level: m.level };
-    }
-    if (trials[mid]) {
+    const full = await fullStream(mid, quality), own = vipFrom() === 'own';
+    noteStream(quality, full);
+    // restriction 会让本体去找单独登录的会员账号：vip 是放不了，quality 是完整但音质偏低。沿用时不写
+    if (full) return own && LEVELS.indexOf(full.level) < topOf(mid, quality) ? Object.assign(full, { restriction: 'quality' }) : full;
+    const need = own && (vip[mid] || !cred()) ? { restriction: 'vip' } : {};
+    if (trials[mid] && nk.store.get('allowTrial') !== false) {
       const info = await vkey(mid, `RS02${trials[mid]}.mp3`);
-      if (info.purl) return { url: CDN + info.purl, ext: 'mp3', kbps: 128, level: 'standard', trial: true, message: cred() ? '这首是会员/数字专辑歌曲，当前账号权限不足或登录已过期，只能放 1 分钟试听（如已开通会员请重新登录）' : '这首是会员歌曲，未登录只能放 1 分钟试听片段' };
+      if (info.purl) return Object.assign({ url: CDN + info.purl, ext: 'mp3', kbps: 128, level: 'standard', trial: true, message: cred() ? '这首是会员/数字专辑歌曲，当前账号权限不足或登录已过期，只能放 1 分钟试听（如已开通会员请重新登录）' : '这首是会员歌曲，未登录只能放 1 分钟试听片段' }, need);
     }
-    return { error: cred() ? '没有可用的播放地址（这首歌需要 QQ 音乐会员或单独购买）' : '这首歌需要登录 QQ 音乐才能播放' };
+    return Object.assign({ error: cred() ? '没有可用的播放地址（这首歌需要 QQ 音乐会员或单独购买）' : '这首歌需要登录 QQ 音乐才能播放' }, need);
+  },
+  /** 登录账号放不了、或者给的音质偏低时，本体在隔离的环境里拿单独登录的会员账号来取一次在线播放地址，按那个号自己的权限；读不到、也不碰登录账号 */
+  async resolvePlayback(mid, quality, primary, ctx) {
+    const c = vipCred(ctx); if (!c) return { status: 'relogin' };
+    const least = primary && primary.restriction === 'quality' ? LEVELS.indexOf(primary.level) : -1;
+    try {
+      const x = await fullStream(mid, quality, c).catch((e) => { if (EXPIRED.includes(e.qq)) return null; throw e; });
+      if (x && LEVELS.indexOf(x.level) > least) return Object.assign({ status: 'ok', badge: '会员账号' }, x);
+      return (await alive(c)) ? null : { status: 'relogin' };
+    } catch (e) { return { status: 'temporaryError' }; }
+  },
+  /** 单独登录的会员账号是谁：只交回名字和头像 */
+  async sessionProfile(ctx) {
+    const c = vipCred(ctx); if (!c || !(await alive(c))) return { status: 'relogin' };
+    const cr = (await homepage(c.id, c)).creator || {};
+    return cr.nick ? { name: String(cr.nick), avatar: https(cr.headpic || '') } : null;
   },
 
   async lyric(mid) {
@@ -670,6 +962,7 @@ nk.register({
       if (liked) Object.assign(p, { enc_host_uin: '', uin: c ? c.id : 0 });
       const d = await call('music.srfDissInfo.DissInfo', 'CgiGetDiss', p);
       const l = (d.songlist || []).map(song);
+      totals[id] = Number(d.total_song_num) || 0;
       out.push(...l);
       if (!l.length || out.length >= (d.total_song_num || out.length)) break;
       begin += l.length;
@@ -773,8 +1066,12 @@ nk.register({
     return (d.songlist || []).slice(0, 50).map(song);
   },
   async daily() {
-    // 登录后用自己的「每日30首」：推荐流里找这张卡，拿到当天的歌单 id 再取歌
+    // 登录后用自己的「每日30首」：先直接要，没有就到推荐流里找这张卡，拿到当天的歌单 id 再取歌
     if (cred()) {
+      try {
+        const l = ((await read('music.srfDissInfo.aiDissInfo', 'uniform_get_Dissinfo', { dirid: 202, optype: 3, tag: 1, userinfo: 0, pic_dpi: 300 })).songlist || []).map((x) => song(x.track || x)).filter((t) => t.id);
+        if (l.length) return l.slice(0, 30);
+      } catch (e) {}
       try {
         const card = feedCards(await recFeed()).find(x => x.subtype === 510 || /每日\s*30\s*首/.test(x.title || ''));
         if (card && card.id) {
@@ -792,7 +1089,33 @@ nk.register({
     } catch (e) {}
     return (await this.newSongs(0)).slice(0, 30);
   },
-  async fm() {
+  async historyDates() {
+    mustLogin();
+    const two = (n) => String(n).padStart(2, '0');
+    const l = ((await read('music.srfDissInfo.aiHistory', 'get_aiHistoryinfo', { tid: 0, dirid: 202, spec: {} })).items || []).filter((x) => x && x.year && x.month && x.day);
+    return [...new Set(l.map((x) => x.year + '-' + two(x.month) + '-' + two(x.day)))].sort().reverse();
+  },
+  async historySongs(date) {
+    mustLogin();
+    const [year, month, day] = String(date).split('-').map(Number);
+    return ((await read('music.srfDissInfo.aiHistory', 'get_aiHistoryinfo', { tid: 0, dirid: 202, spec: { year, month, day, bSet: true, optime: 0 } })).songlist || []).map((x) => song(x.track || x)).filter((t) => t.id);
+  },
+  /** 猜你喜欢的听歌模式：名字和池子都由 QQ 给；没登录、没拿到时只有默认的一个，等于没有模式 */
+  async fmModes() {
+    if (!cred()) return [];
+    const d = await read('music.startup.RadioConfig', 'GetRadioSceneConfigs', {}), seen = {};
+    const l = [].concat(d.TopConfigList || [], d.RecConfigList || [], d.ConfigList || []).map((x) => ({ id: String(((x && x.Ext) || {}).pool_id || ''), name: str(x, 'Name') }))
+      .filter((x) => x.id && x.name && !seen[x.name] && (seen[x.name] = 1)).slice(0, 16);
+    return l.length ? [{ id: 'default', name: '猜你喜欢' }].concat(l.filter((x) => x.name !== '猜你喜欢')) : [];
+  },
+  async fm(mode) {
+    if (mode && mode !== 'default' && cred()) {
+      try {
+        const l = fmFresh(((await read('music.radioProxy.MbTrackRadioSvr', 'get_radio_track', { id: 99, num: 5, ext: { scene_id: String(mode) } })).tracks || []).map(song));
+        if (l.length) return l;
+      } catch (e) {}
+      // 这个模式这次没给歌：退回默认的猜你喜欢，FM 不会断
+    }
     // 登录后走「猜你喜欢」：按你的听歌口味出歌，第一批 firstplay=1，之后接着要下一批
     if (cred()) {
       try {
@@ -804,6 +1127,25 @@ nk.register({
     }
     const d = await call('pf.radiosvr', 'GetRadiosonglist', { id: 99, firstplay: 1, num: 10 });
     return fmFresh((d.track_list || []).map(song));
+  },
+  async fmTrash(mid) {
+    mustLogin(); await needIds([mid]);
+    if (!ids[mid]) throw new Error('未找到歌曲信息');
+    okRet(await write('music.feedback.FeedbackBlack', 'AddDislike', { Songs: [{ ID: String(ids[mid]) }] }), 'QQ 音乐没有记下不喜欢');
+  },
+  /** 心动模式：QQ 没有同名接口，用「接着放相似的歌」给推荐，和「我喜欢」里随机挑的歌混着排（两首自己的、一首推荐的） */
+  async heartbeat(mid, playlistId) {
+    mustLogin(); await needIds([mid]);
+    if (!ids[mid]) throw new Error('未找到歌曲信息');
+    if (!likedMids || likedMids.id !== playlistId || Date.now() - likedMids.at > 10 * 60000) likedMids = { id: playlistId, at: Date.now(), list: await this.playlist(playlistId) };
+    const own = likedMids.list, has = new Set(own.map((t) => t.id));
+    const rec = uniq(((await read('music.recommend.AutoPlayServer', 'GetAutoPlayList', { vecSong: [Number(ids[mid])], amount: 1, from: 8 })).vecSong || []).map((x) => song(x.track || x))).filter((t) => t.id !== mid && !has.has(t.id));
+    if (!rec.length) throw new Error('QQ 音乐没有给出相似的歌');
+    const mine = own.filter((t) => t.id !== mid);
+    for (let i = mine.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [mine[i], mine[j]] = [mine[j], mine[i]]; }
+    const out = [];
+    for (let i = 0; i < rec.length && i < 15; i++) out.push(...mine.slice(i * 2, i * 2 + 2), Object.assign({}, rec[i], { rec: true }));
+    return out;
   },
   async simiSongs(mid) {
     if (!ids[mid]) await details([mid]);
@@ -838,12 +1180,13 @@ nk.register({
   async comments(mid, hot, offset) {
     if (!ids[mid]) await details([mid]);
     if (!ids[mid]) return { items: [], total: 0 };
-    const size = 20, page = Math.floor((offset || 0) / size);
-    const param = hot
-      ? { BizType: 1, BizId: String(ids[mid]), LastCommentSeqNo: '', PageSize: size, PageNum: page, HotType: 1, WithAirborne: 1 }
-      : { BizType: 1, BizId: String(ids[mid]), LastCommentSeqNo: '', PageSize: size, PageNum: page, FromCommentId: '', WithAirborne: 1 };
+    const size = 20, page = Math.floor((offset || 0) / size), at = mid + (hot ? ':h:' : ':n:');
+    // 往后翻要带上一页最后一条的序号
+    const base = { BizType: 1, BizId: String(ids[mid]), LastCommentSeqNo: page ? cmSeq[at + (page - 1)] || '' : '', PageSize: size, PageNum: page };
+    const param = Object.assign(base, hot ? { HotType: 1, WithAirborne: 1 } : { FromCommentId: '', WithAirborne: 1 });
     const d = await call('music.globalComment.CommentRead', hot ? 'GetHotCommentList' : 'GetNewCommentList', param);
-    const cl = d.CommentList || {};
+    const cl = d.CommentList || {}, tail = (cl.Comments || []).slice(-1)[0];
+    if (tail && tail.SeqNo) cmSeq[at + page] = String(tail.SeqNo);
     const items = uniq((cl.Comments || []).map((c, idx) => {
       const rawId = String(c.CmId || c.CommentId || (page + '_' + idx + '_' + (c.PubTime || 0)));
       const numId = hash33(rawId, 5381) || (idx + 1);
@@ -851,17 +1194,17 @@ nk.register({
       return {
         id: numId,
         user: c.Nick || 'QQ音乐用户',
-        uid: String(c.EncryptUin || ''),
+        uid: uidOf(c.EncryptUin),
         avatar: https(c.Avatar || ''),
         content: c.Content || '',
         liked: c.PraiseNum || 0,
         time: (c.PubTime || 0) * 1000,
         reply: null,
-        replies: (c.SubComments && c.SubComments.length) || 0,
+        replies: Number(c.ReplyCnt) || (c.SubComments && c.SubComments.length) || 0,
         likedByMe: !!c.IsPraised,
       };
     }));
-    return { items, total: cl.CommentTotal || items.length };
+    return { items, total: Number(cl.Total || cl.CommentTotal || d.TotalCmNum) || items.length };
   },
   async commentFloor(mid, parent, cursor) {
     if (!ids[mid]) await details([mid]);
@@ -881,7 +1224,7 @@ nk.register({
       return {
         id: numId,
         user: c.Nick || 'QQ音乐用户',
-        uid: String(c.EncryptUin || ''),
+        uid: uidOf(c.EncryptUin),
         avatar: https(c.Avatar || ''),
         content: c.Content || '',
         liked: c.PraiseNum || 0,
@@ -891,22 +1234,22 @@ nk.register({
         likedByMe: !!c.IsPraised,
       };
     }));
-    const total = Number(cl.CommentTotal || 0);
+    const total = Number(cl.Total || cl.CommentTotal) || 0;
     return { items, next: items.length >= size && (page + 1) * size < total ? page + 1 : -1 };
   },
   async commentPost(mid, content, replyTo) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    if (!ids[mid]) await details([mid]);
+    mustLogin(); await needIds([mid]);
     if (!ids[mid]) throw new Error('未找到歌曲信息');
-    const param = { BizType: 1, BizId: String(ids[mid]), Content: String(content || ''), ContentType: 0 };
-    if (replyTo && cmIds[replyTo]) param.ReplyCmId = cmIds[replyTo];
-    await call('music.globalComment.CommentWrite', 'SendComment', param);
+    const param = { Content: String(content || ''), BizType: 1, BizId: String(ids[mid]) };
+    if (replyTo) { if (!cmIds[replyTo]) throw new Error('没有找到要回复的评论，刷新一下再试'); param.RepliedCmId = cmIds[replyTo]; }
+    const d = await write('music.globalComment.CommentWriteServer', 'AddComment', param);
+    if (d.VerifyUrl) throw new Error('QQ 音乐要先验证，到官方 App 里发一次评论再来');
+    if (Number(d.SubCode)) throw new Error((d.Msg || 'QQ 音乐没有发出评论') + '（' + d.SubCode + '）');
   },
   async commentLike(mid, cid, on) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    const cmId = cmIds[cid];
-    if (!cmId) return;
-    await call('music.globalComment.CommentWrite', 'DoLikeComment', { CmId: cmId, Praise: on ? 1 : 2 });
+    const c = mustLogin(), cmId = cmIds[cid];
+    if (!cmId) throw new Error('没有找到这条评论，刷新一下再试');
+    await webWrite('https://c.y.qq.com/base/fcgi-bin/fcg_global_comment_praise_h5.fcg?' + qs({ g_tk: hash33(c.key, 5381), loginUin: c.id, format: 'json', inCharset: 'utf8', outCharset: 'utf-8', cmd: on ? 1 : 2, reqtype: 2, commentid: cmId }), 'QQ 音乐没有记下点赞');
   },
   async recMvs() {
     const d = await call('MvService.MvInfoProServer', 'GetAllocMvInfo', { area_id: 15, version_id: 7, start: 0, size: 30, order: 1 });
@@ -938,77 +1281,135 @@ nk.register({
     return best ? https(best.freeflow_url[0]) : null;
   },
 
+  // ---------- 电台 ----------
+  // QQ 的官方电台是按主题一直往下放歌的频道，不是播客：打开时要三批歌
+  async hotRadios(offset) {
+    if (offset) return [];
+    let l = [];
+    try { l = ((await read('music.radio.PfRadioSvr', 'GetRecRadioList', { Offset: 0, PageSize: 100 })).Radios || []).map((x) => ({ id: x.ID, name: str(x, 'Title'), cover: x.BgPicUrl })); } catch (e) { if (!e.qq) throw e; }
+    if (!l.length) l = [].concat(...((await call('pf.radiosvr', 'GetRadiolist', { uin: String((cred() || {}).id || 0) })).radio_list || []).map((g) => (g.list || []).map((x) => ({ id: x.id, name: str(x, 'title'), cover: x.pic_url }))));
+    return uniq(l.filter((x) => x.id && Number(x.id) !== 99 && x.name).map((x) => ({ id: 'rd' + x.id, name: x.name, cover: https(x.cover || ''), desc: '', count: 0 })));
+  },
+  async radioPrograms(rid) {
+    const id = Number(String(rid).replace(/^rd/, '')), out = [];
+    try { for (let i = 0; i < 3; i++) out.push(...((await read('music.radioProxy.MbTrackRadioSvr', 'get_radio_track', { id, num: 5 })).tracks || []).map(song)); } catch (e) { if (!e.qq) throw e; }
+    if (!out.length) out.push(...((await call('pf.radiosvr', 'GetRadiosonglist', { id, firstplay: 1, num: 10 })).track_list || []).map(song));
+    return uniq(out);
+  },
+
   // ---------- 账号与个人主页 ----------
   async account() {
     let c = cred(); if (!c) return null;
-    if (!c.nick || !c.avatar) c = await fetchProfile(c);
+    // 加密的号缺了也补一次；补不到这次运行里就不再问
+    if (!c.nick || !c.avatar || (!c.euin && !askedMe)) { askedMe = true; c = (await fetchProfile(c)) || c; }
     return { uid: String(c.id), name: c.nick || String(c.id), avatar: c.avatar || null };
   },
   async user(id) {
-    const c = cred();
-    const uin = String(id || (c && c.id) || '');
+    const c = cred(), uin = String(id || (c && c.id) || '');
     if (!uin) throw new Error('未找到用户');
-    const headers = { 'User-Agent': UA, Referer: 'https://y.qq.com/' };
-    if (c) headers.Cookie = `uin=${c.id}; qqmusic_uin=${c.id}; qm_keyst=${c.key}; qqmusic_key=${c.key}; tmeLoginType=${c.type}`;
-    const r = await nk.http({ url: `https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&userid=${encodeURIComponent(uin)}&reqfrom=1&format=json`, headers });
-    const data = (r.json() || {}).data || {};
-    const cr = data.creator || {};
-    const nums = cr.nums || {};
-    const isMe = c && String(c.id) === uin;
+    const cr = (await homepage(uin)).creator || {}, nums = cr.nums || {}, me = isMe(uin);
     return {
       uid: uin,
-      name: cr.nick || (isMe && c.nick) || uin,
-      avatar: https(cr.headpic || (isMe && c.avatar) || '') || null,
+      name: cr.nick || (me && c.nick) || uin,
+      avatar: https(cr.headpic || (me && c.avatar) || '') || null,
       bg: https(cr.backpic && cr.backpic.picurl ? cr.backpic.picurl : cr.backpic) || null,
       signature: cr.encrypt_uin ? 'QQ 音乐用户' : '',
       level: 0,
       listened: 0,
-      follows: Number(nums.follownum || 0),
+      // 关注里人和歌手分开数，列表里是连在一起的
+      follows: Number(nums.follownum || nums.followusernum || 0) + Number(nums.followsingernum || 0),
       fans: Number(nums.fansnum || 0),
       followed: false,
     };
   },
-  async userPlaylists(u) {
-    const c = cred();
-    if (c && String(c.id) === String(u)) return this.myPlaylists();
-    const d = await call('music.musicasset.PlaylistBaseRead', 'GetPlaylistByUin', { uin: String(u) });
-    const pic = (p) => https(['picUrl', 'bigpicUrl', 'bigPicUrl', 'coverUrl', 'logo'].map(k => p[k]).find(x => x && x.startsWith('http')));
-    return (d.v_playlist || []).map(p => ({ id: p.dirId === 201 ? 'liked' : String(p.tid), name: p.dirId === 201 ? '我喜欢' : p.dirName, count: p.songNum || 0, cover: pic(p), liked: p.dirId === 201, mine: false }));
-  },
-  async playRecord(u, week) {
-    const c = cred();
-    const out = [], seen = {};
-    // 1. 优先拉取 QQ 音乐云端最近播放（PlayRecentlyRead）
-    if (c) {
-      try {
-        const d = await call('music.musicasset.PlayRecentlyRead', 'GetPlayRecentlyInfo', { uin: String(u || c.id), type: 1, offset: 0, size: 100 });
-        const list = (d.data && d.data.songList) || d.songList || [];
-        list.forEach((it, idx) => {
-          const t = song(it.songInfo || it);
-          if (t && t.id && !seen[t.id]) {
-            seen[t.id] = 1;
-            out.push({ track: t, count: Number(it.playCount || it.count || Math.max(1, list.length - idx)) });
-          }
-        });
-      } catch (e) {}
+  /** 关注：先列关注的人，列完接着列关注的歌手。游标记着列到哪一段 */
+  async userFollows(u, offset, limit, cursor) {
+    mustLogin();
+    const host = await euinOf(u); if (!host) throw new Error('没有认出这个用户');
+    let c = cursor || { who: 'user', from: 0, pos: '' }, out = [];
+    while (true) {
+      const r = await relations(c.who === 'singer' ? 'GetFollowSingerList' : 'GetFollowUserList', host, c.from, limit, c.pos);
+      out = out.concat(r.items);
+      c = r.more ? { who: c.who, from: c.from + r.got, pos: r.pos } : c.who === 'user' ? { who: 'singer', from: 0, pos: '' } : null;
+      if (!c || out.length) return { items: out, more: !!c, cursor: c };
     }
-    // 2. 合并本插件 scrobble 记录的听歌统计（区分最近一周 / 所有时间）
-    const stats = nk.store.get('playStats') || {};
-    const now = Date.now(), weekAgo = now - 7 * 86400 * 1000;
-    const entries = Object.keys(stats).map(mid => {
-      const st = stats[mid] || {};
-      const cnt = week ? (st.lastAt >= weekAgo ? (st.weekCount || st.count || 0) : 0) : (st.count || 0);
-      return { mid, count: cnt, lastAt: st.lastAt || 0 };
-    }).filter(x => x.count > 0 && !seen[x.mid]).sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, 60);
-    if (entries.length) {
-      try {
-        const tracks = await details(entries.map(e => e.mid));
-        const byId = {};
-        tracks.forEach(t => { byId[t.id] = t; });
-        entries.forEach(e => { if (byId[e.mid]) out.push({ track: byId[e.mid], count: e.count }); });
-      } catch (e) {}
+  },
+  async userFans(u, offset, limit, cursor) {
+    mustLogin();
+    const host = await euinOf(u); if (!host) throw new Error('没有认出这个用户');
+    const c = cursor || { from: 0, pos: '' }, r = await relations('GetFansList', host, c.from, limit, c.pos);
+    return { items: r.items, more: r.more, cursor: r.more ? { from: c.from + r.got, pos: r.pos } : null };
+  },
+  /** 会员：HugeVip 是超级会员，只有 iVipFlag 是绿钻。没见过的写法不猜；到期时间拿不到就不写 */
+  async vipInfo() {
+    const c = cred(); if (!c) return null;
+    const x = ((await read('userInfo.VipQueryServer', 'SRFVipQuery_V2', { uin_list: [String(c.id)] })).infoMap || {})[String(c.id)] || {};
+    const huge = Number(x.HugeVip) === 1;
+    if (!huge && Number(x.iVipFlag) !== 1) return null;
+    let end = 0;
+    try { const d = await read('VipLogin.VipLoginInter', 'vip_login_base', {}); end = Number(huge ? (d.identity || {}).HugeVipEnd : (d.userinfo || {}).expire) || Date.parse(String((huge ? (d.identity || {}).HugeVipEnd : (d.userinfo || {}).expire) || '').replace(/ /, 'T') + '+08:00') || 0; } catch (e) {}
+    if (end > 0 && end < 1e12) end *= 1000;
+    const out = { name: huge ? '超级会员' : '绿钻', level: Number(x.iCurLevel) || 0 };
+    if (end > Date.now()) out.expireAt = end;
+    return out;
+  },
+  async userPlaylists(u) {
+    if (isMe(u)) return this.myPlaylists();
+    let l = [];
+    try {
+      const d = await call('music.musicasset.PlaylistBaseRead', 'GetPlaylistByUin', { uin: String(u) });
+      l = (d.v_playlist || []).map((p) => ({ id: String(p.tid), name: p.dirId === 201 ? '我喜欢' : p.dirName, count: p.songNum || 0, cover: plPic(p), liked: p.dirId === 201, mine: true }));
+    } catch (e) { if (!e.qq) throw e; }
+    if (l.length) return l;
+    return uniq((((await homepage(u)).mydiss || {}).list || []).map((p) => ({ id: String(p.dissid || ''), name: p.title || '', count: parseInt(p.subtitle, 10) || 0, cover: https(p.picurl || ''), mine: true })));
+  },
+  /** 听歌排行：只有自己的。最近一周用 QQ 的周榜，拿不到时用在 NEKOPLAY 里听过的次数；所有时间 QQ 没有榜，用最近播放里带的次数和这边记的次数 */
+  async playRecord(u, week) {
+    if (!isMe(u)) return [];
+    const out = [], at = {};
+    const add = (t, n) => { if (!t.id || !(n > 0)) return; if (at[t.id]) at[t.id].count = Math.max(at[t.id].count, n); else out.push(at[t.id] = { track: t, count: n }); };
+    try {
+      if (week) ((await read('music.individuation.ListenReportSvr', 'GetRank', { type: 2, uin: '', version: 'v2', token: '' })).rank || []).forEach((x) => add(song(x.track || x), Number(x.listenCnt)));
+      else (await recentRaw()).forEach((x) => add(song(x.track || x), Number(x.listenCnt)));
+    } catch (e) {}
+    if (!week || !out.length) {
+      const stats = nk.store.get('playStats') || {}, weekAgo = Date.now() - 7 * 86400 * 1000;
+      const mine = Object.keys(stats).map((mid) => { const st = stats[mid] || {}; return { mid, count: week ? (st.lastAt >= weekAgo ? st.weekCount || st.count || 0 : 0) : st.count || 0, lastAt: st.lastAt || 0 }; })
+        .filter((x) => x.count > 0).sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, 60);
+      if (mine.length) try { const by = {}; (await details(mine.map((e) => e.mid))).forEach((t) => { by[t.id] = t; }); mine.forEach((e) => { if (by[e.mid]) add(by[e.mid], e.count); }); } catch (e) {}
     }
     return out.sort((a, b) => b.count - a.count);
+  },
+  async recentPlays(limit) {
+    mustLogin();
+    const ms = (n) => (n > 1e12 ? n : n * 1000);
+    return (await recentRaw()).map((x) => Object.assign(song(x.track || x), { playedAt: ms(Number(x.lastTime) || 0), device: '' })).filter((t) => t.id && t.playedAt)
+      .sort((a, b) => b.playedAt - a.playedAt).slice(0, Math.max(1, Number(limit) || 300));
+  },
+  // ---------- 私信（宿主 account.messages，只读：没有 sendMessage） ----------
+  async messageThreads(offset) { mustLogin(); return dmSessions(!offset); },
+  async messages(uid, before, limit) {
+    const c = mustLogin(), at = dmAt[uid] || (dmAt[uid] = {});
+    if (!dmSession[uid]) await dmSessions(true);
+    // 往前翻要带手上最早那条的编号，不认识这个时间就当翻完了
+    if (before && !at[before]) return { items: [], more: false };
+    const d = await read('music.privateMsg.PrivateMsgRead', 'GetMessage', Object.assign({ order: 1, size: Math.max(1, Math.min(Number(limit) || 30, 50)), flag: 0, last_id: before ? at[before] : '' }, dmSession[uid] ? { session_id: dmSession[uid] } : { user_id: String(uid) }));
+    const items = (d.messages || []).map((x) => {
+      const from = x.from_user || {}, who = str(from, 'encrypt_uin'), time = msOf(x.time);
+      if (x.id) at[time] = String(x.id);
+      return Object.assign({ id: String(x.id || ''), mine: who ? who === c.euin : str(from, 'uin') === String(c.id), time }, dmBody(x));
+    });
+    return { items, more: Number(d.has_more) === 1 && items.length > 0 };
+  },
+  /** 云盘里能对上曲库的歌；只有文件、没有歌曲编号的放不了，不列 */
+  async cloud() {
+    const uin = String(mustLogin().id), out = [];
+    for (let page = 1; page <= 10; page++) {
+      const d = await read('music.WeiyunMusic.WeiyunMusicRead', 'GetMatchAudio', { uin, file_id: '', page_no: page, page_size: 2000 });
+      (d.info_list || []).forEach((x) => { const o = x && x.song_info; if (o && (o.mid || o.songmid)) out.push(song(o)); });
+      if (Number(d.has_more) !== 1) break;
+    }
+    return uniq(out);
   },
   async scrobbleStart(mid) {
     if (!mid) return;
@@ -1045,37 +1446,43 @@ nk.register({
       });
       await nk.http({
         url: 'https://stat6.y.qq.com/pc/fcgi-bin/cgi_music_webreport.fcg?' + q,
-        headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: `uin=${c.id}; qqmusic_uin=${c.id}; qm_keyst=${c.key}; qqmusic_key=${c.key}; tmeLoginType=${c.type}` },
+        headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: cookieHeader(c) },
       });
     } catch (e) {}
   },
   async subAlbums() {
     const c = cred(); if (!c) return [];
-    const d = await call('music.musicasset.AlbumFavRead', 'GetAlbumFavInfo', { uin: String(c.id), offset: 0, size: 100 });
-    return (d.v_list || []).map(a => {
-      const mid = a.albumMid || a.mid || '';
-      if (a.albumId && mid) alIds[mid] = a.albumId;
-      return { id: 'al' + mid, name: a.albumName || a.name || '', cover: albumPic(mid), artist: a.singerName || '', year: (a.pubTime || '').slice(0, 4), count: a.songNum || 0 };
-    }).filter(a => a.id !== 'al');
+    const out = [];
+    for (let sin = 0; sin < 600;) {
+      const r = await nk.http({ url: 'https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg?' + qs({ ct: 20, cid: 205360956, userid: c.id, reqtype: 2, sin, ein: sin + 99, format: 'json' }), headers: { 'User-Agent': UA, Referer: 'https://y.qq.com/', Cookie: cookieHeader(c) } });
+      const j = r.json() || {}, code = Number(j.code) || 0; if (code) throw refused(code);
+      const l = (j.data || {}).albumlist || [];
+      l.forEach((a) => {
+        const mid = str(a, 'albummid', 'albumMid', 'mid'), aid = a.albumid || a.albumId; if (!mid) return;
+        if (aid) alIds[mid] = aid;
+        out.push({ id: 'al' + mid, name: str(a, 'albumname', 'albumName', 'name'), cover: albumPic(mid), artist: str(a, 'singername', 'singerName') || (a.singer || []).map((x) => x.name).join(' / '), year: typeof a.pubtime === 'number' && a.pubtime > 0 ? String(new Date(a.pubtime * 1000).getFullYear()) : str(a, 'pubtime', 'pubTime').slice(0, 4), count: Number(a.songnum || a.songNum) || 0 });
+      });
+      sin += l.length;
+      if (!l.length || sin >= (Number((j.data || {}).totalalbum) || 0)) break;
+    }
+    return uniq(out);
   },
   async subArtists() {
     const c = cred(); if (!c) return [];
-    const d = await call('music.concern.RelationList', 'GetFollowSingerList', { From: 0, Size: 100 });
-    return (d.List || []).map(a => {
-      const mid = a.MID || a.mid || a.SingerMid || '';
-      return { id: 'ar' + mid, name: a.Name || a.name || '', cover: https(a.Pic || '') || singerPic(mid), songs: a.SongNum || 0, albums: a.AlbumNum || 0, followed: true };
-    }).filter(a => a.id !== 'ar');
+    const host = await euinOf(c.id), out = [];
+    for (let from = 0, pos = '', i = 0; i < 10; i++) {
+      const r = await relations('GetFollowSingerList', host, from, 100, pos);
+      r.items.forEach((a) => { if (a.kind === 'artist') out.push({ id: a.id, name: a.name, cover: a.cover, songs: 0, albums: 0, followed: true }); });
+      if (!r.more) break;
+      from += r.got; pos = r.pos;
+    }
+    return uniq(out);
   },
   async myPlaylists() {
     const c = cred(); if (!c) return [];
-    const pic = (p) => https(['picUrl', 'bigpicUrl', 'bigPicUrl', 'coverUrl', 'logo'].map(k => p[k]).find(x => x && x.startsWith('http')));
-    const d = await call('music.musicasset.PlaylistBaseRead', 'GetPlaylistByUin', { uin: String(c.id) });
-    const mine = (d.v_playlist || []).map(p => {
-      if (p.tid && p.dirId) myDirIds[String(p.tid)] = p.dirId;
-      return p.dirId === 201 ? { id: 'liked', name: '我喜欢', count: p.songNum, cover: pic(p), liked: true, mine: true } : { id: String(p.tid), name: p.dirName, count: p.songNum, cover: pic(p), mine: true };
-    });
+    const mine = await ownPlaylists();
     let fav = [];
-    try { fav = ((await call('music.musicasset.PlaylistFavRead', 'CgiGetPlaylistFavInfo', { uin: String(c.id), offset: 0, size: 100 })).v_list || []).map(p => ({ id: String(p.tid), name: p.name, count: p.songnum, cover: pic(p) })); } catch (e) {}
+    try { fav = ((await call('music.musicasset.PlaylistFavRead', 'CgiGetPlaylistFavInfo', { uin: (await euinOf(c.id)) || String(c.id), offset: 0, size: 100 })).v_list || []).map((p) => ({ id: String(p.tid), name: p.name, count: p.songnum, cover: plPic(p) })); } catch (e) {}
     return mine.sort((a, b) => (b.liked ? 1 : 0) - (a.liked ? 1 : 0)).concat(fav);
   },
   async like(mid, on) {
@@ -1085,35 +1492,65 @@ nk.register({
     if (d.retCode && d.retCode !== 80092) throw new Error('QQ 音乐收藏失败（' + d.retCode + '）');
   },
   async createPlaylist(name, priv) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    const d = await call('music.musicasset.PlaylistBaseWrite', 'AddPlaylist', { dirName: String(name || '新建歌单'), private: priv ? 1 : 0 });
-    const tid = String(d.tid || d.dirId || '');
-    if (tid && d.dirId) myDirIds[tid] = d.dirId;
+    mustLogin();
+    const d = okRet(await call('music.musicasset.PlaylistBaseWrite', 'AddPlaylist', { dirName: String(name || '新建歌单'), private: priv ? 1 : 0 }), 'QQ 音乐没有建好歌单');
+    const o = d.result && typeof d.result === 'object' ? d.result : d, tid = String(o.tid || '');
+    if (!tid) throw new Error('QQ 音乐没有建好歌单');
+    if (o.dirId) myDirIds[tid] = o.dirId;
+    // 要的是隐私歌单：读回来看看，还是公开的就说清楚，不当成设好了
+    if (priv && o.dirId) {
+      let show = 0; try { show = Number((await dirInfo(o.dirId)).dir_show); } catch (e) {}
+      if (show === 1) throw new Error('歌单建好了，但现在是公开的，要设成隐私得去 QQ 音乐 App 里改');
+    }
     return tid;
   },
   async deletePlaylist(id) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    const dirId = myDirIds[String(id)] || 0;
-    await call('music.musicasset.PlaylistBaseWrite', 'DelPlaylist', { dirId, tid: Number(id) || 0 });
+    mustLogin();
+    const dirId = await dirIdOf(id, true);
+    if (Number(dirId) >= 200) throw new Error('这张歌单不能删');
+    okRet(await call('music.musicasset.PlaylistBaseWrite', 'DelPlaylist', { dirId }), 'QQ 音乐没有删掉歌单');
+    delete myDirIds[String(id)];
+  },
+  // ---------- 编辑自建歌单（宿主 playlist.edit） ----------
+  async playlistInfo(id) {
+    const o = await dirInfo(await dirIdOf(id));
+    return { name: o.title, cover: https(o.picurl || ''), desc: o.desc || '' };
+  },
+  async updatePlaylist(id, info) {
+    const x = info || {}, n = {};
+    if (x.name != null) n.name = String(x.name).trim();
+    if (x.desc != null) n.desc = String(x.desc);
+    await saveDir(await dirIdOf(id), n);
+  },
+  // 换封面：先把 jpg 传到 QQ 音乐的图床，再把图片地址设成歌单封面
+  async playlistCover(id, jpegBase64) { const dirId = await dirIdOf(id); await saveDir(dirId, { pic: await uploadPic(jpegBase64) }); },
+  // 歌单曲目顺序：接口要整张歌单的歌，少一首就可能丢，所以先读一遍，没提到的排在后面
+  async reorderPlaylist(pid, mids) {
+    mustLogin();
+    const dirId = await dirIdOf(pid), now = (await this.playlist(String(pid))).map((t) => t.id);
+    if (now.length >= 3000) throw new Error('这张歌单太长，到 QQ 音乐 App 里排');
+    const have = new Set(now), want = [...new Set(mids)].filter((m) => have.has(m)), put = new Set(want), all = want.concat(now.filter((m) => !put.has(m)));
+    if (all.some((m) => !ids[m]) || totals[pid] > all.length) throw new Error('歌单里有几首歌读不出来，这次没有调整顺序');
+    okRet(await write('music.musicasset.PlaylistDetailWrite', 'SeqSonglist', { dirId, tid: pid === 'liked' ? 0 : Number(pid), v_songPair: all.map(songRef) }), 'QQ 音乐没有保存顺序');
+  },
+  async playlistSubscribed(id) {
+    if (!cred() || !/^\d+$/.test(String(id))) return false;
+    return !!((await read('music.musicasset.PlaylistFavRead', 'IsPlaylistFan', { v_tid: [Number(id)] })).m_fan || {})[String(id)];
   },
   async subscribePlaylist(id, on) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    await call('music.musicasset.PlaylistFavWrite', on ? 'FavPlaylist' : 'CancelFavPlaylist', { v_tid: [Number(id)] });
+    const c = mustLogin();
+    const d = okRet(await write('music.musicasset.PlaylistFavWrite', on ? 'FavPlaylist' : 'CancelFavPlaylist', { uin: String(c.id), v_playlistId: [Number(id)] }), 'QQ 音乐歌单收藏失败');
+    if ((d.v_failedPlaylistId || []).length) throw new Error('QQ 音乐歌单收藏失败');
   },
   async followArtist(id, on) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    const mid = id.replace(/^ar/, '');
-    await call('music.concern.RelationWrite', on ? 'FollowSinger' : 'UnFollowSinger', { SingerMid: mid });
+    const c = mustLogin();
+    await webWrite('https://c.y.qq.com/rsc/fcgi-bin/fcg_order_singer_' + (on ? 'add' : 'del') + '.fcg?' + qs({ g_tk: hash33(c.key, 5381), format: 'json', singermid: id.replace(/^ar/, '') }), 'QQ 音乐关注失败');
   },
   async editPlaylist(pid, op, mids) {
-    if (!cred()) throw new Error('请先登录 QQ 音乐');
-    const need = mids.filter(m => !ids[m]);
-    if (need.length) await details(need);
-    const v_songInfo = mids.map(m => ({ songId: ids[m], songType: 0 })).filter(x => x.songId);
-    if (!v_songInfo.length) return;
-    const dirId = pid === 'liked' ? 201 : (myDirIds[String(pid)] || 0);
-    const tid = pid === 'liked' ? 0 : Number(pid);
-    const d = await call('music.musicasset.PlaylistDetailWrite', op === 'add' ? 'AddSonglist' : 'DelSonglist', { dirId, tid, bFmtUtf8: true, v_songInfo });
+    mustLogin(); await needIds(mids);
+    const v_songInfo = mids.filter((m) => ids[m]).map(songRef);
+    if (!v_songInfo.length) throw new Error('未找到歌曲信息');
+    const d = await call('music.musicasset.PlaylistDetailWrite', op === 'add' ? 'AddSonglist' : 'DelSonglist', { dirId: await dirIdOf(pid), tid: pid === 'liked' ? 0 : Number(pid), bFmtUtf8: true, v_songInfo });
     if (d.retCode && d.retCode !== 80092) throw new Error('QQ 音乐歌单编辑失败（' + d.retCode + '）');
   },
   async subAlbum(id, on) {
@@ -1124,18 +1561,80 @@ nk.register({
       if (info && info.basicInfo && info.basicInfo.albumID) alIds[mid] = info.basicInfo.albumID;
     }
     if (!alIds[mid]) throw new Error('未找到该专辑 ID');
-    await call('music.musicasset.AlbumFavWrite', on ? 'FavAlbum' : 'CancelFavAlbum', { v_albumId: [Number(alIds[mid])] });
+    const d = okRet(await call('music.musicasset.AlbumFavWrite', on ? 'FavAlbum' : 'CancelFavAlbum', { uin: String(cred().id), v_albumId: [Number(alIds[mid])] }), 'QQ 音乐专辑收藏失败');
+    if ((d.v_failedAlbumId || []).length) throw new Error('QQ 音乐专辑收藏失败');
   },
   async setCookie(text) {
     const get = (k) => { const m = new RegExp('(?:^|[;\\s])' + k + '=([^;\\s]+)').exec(text || ''); return m ? m[1] : ''; };
-    const uin = Number((get('uin') || get('qqmusic_uin') || '').replace(/^[o0]+/i, ''));
+    const uin = (get('uin') || get('qqmusic_uin') || get('wxuin')).replace(/^[o0]+/i, '');
     const key = get('qm_keyst') || get('qqmusic_key') || '';
-    const type = Number(get('tmeLoginType') || (key.startsWith('W_X') ? 1 : 2));
+    const type = Number(get('tmeLoginType')) || (key.startsWith('W_X') ? 1 : 2);
     if (!uin || !key) throw new Error('Cookie 里需要包含 uin 和 qm_keyst（或 qqmusic_key）');
-    await finish({ musicid: uin, musickey: key }, type);
-    return { state: 'done' };
+    return finish({ str_musicid: uin, musickey: key, openid: get('wxopenid') || get('psrf_qqopenid') || get('openid'), encryptUin: get('euin') }, type);
   },
-  async logout() { nk.store.set('cred', null); nk.store.set('fmSeen', null); feedCache = null; fmStarted = false; },
+  async logout() { nk.store.set('cred', null); forget(); },
+
+  // ---------- 换设备时搬账号（宿主 accounts.migrate） ----------
+  exportCredentials() { const c = cred(); return c ? { format: 'qqm-v1', cred: c } : null; },
+  importCredentials(p) {
+    const c = p && p.format === 'qqm-v1' && p.cred, id = c && uinOf(c.id);
+    if (!id || typeof c.key !== 'string' || !c.key || ![1, 2].includes(Number(c.type))) return { ok: false, message: '登录信息不完整' };
+    const next = { id, key: c.key, type: Number(c.type) };
+    ['openid', 'refresh', 'nick', 'avatar', 'euin'].forEach((k) => { if (typeof c[k] === 'string' && c[k]) next[k] = c[k]; });
+    forget(); nk.store.set('cred', next);
+    return { ok: true };
+  },
+  async verifyCredentials() {
+    if (!cred()) return { ok: false, reason: 'expired' };
+    try { return (await alive()) ? { ok: true } : { ok: false, reason: 'expired' }; } catch (e) { return { ok: false, reason: 'network' }; }
+  },
+
+  // ---------- 设置（设置 → 播放） ----------
+  // 有系统密钥库时只留一个入口，选项都在那一页；没有的设备不能单独登录会员账号，选项就直接放在这里
+  settings: hasVipSlot ? [{ section: 'play', key: 'accounts', type: 'action', title: '账号', button: '管理', action: 'openPage' }] : [
+    { section: 'play', key: 'allowTrial', type: 'switch', title: '会员歌放试听片段', default: true },
+    { section: 'play', key: 'info', type: 'action', title: '排查信息', button: '复制', action: 'copyInfo' },
+  ],
+  /** 插件自己的设置页（设置 → 播放 → 账号）：登录账号和会员账号各一块 */
+  async render() {
+    const card = (title, ...children) => ({ type: 'card', gap: 10, children: [{ type: 'text', text: title, weight: 700, size: 16 }, ...children] });
+    const person = (x, state, bad) => {
+      const text = { type: 'text', text: state, tone: bad ? 'bad' : 'sub', size: 13 };
+      return !x || !x.name ? [text] : [{ type: 'row', wrap: false, gap: 12, children: [{ type: 'cover', url: x.avatar || '', title: x.name, size: 44 },
+        { type: 'column', grow: true, gap: 2, children: [{ type: 'text', text: x.name, weight: 700, size: 15, lines: 1 }].concat(bad ? [text] : []) }] }];
+    };
+    const c = cred(), from = vipFrom(), who = [];
+    if (c) askLogin();
+    if (hasVipSlot) who.push({ type: 'select', label: '账号', value: from, options: VIP_FROM, action: 'setVipFrom' });
+    if (from === 'own') {
+      let st = 'empty', rev; try { const x = await nk.auth.status('vip'); st = x.state; rev = x.rev; } catch (e) { /* 当没登录 */ }
+      // 换过账号、移除了：存着的头像和名字是上一个号的
+      if (st === 'empty' || (vipRev !== undefined && rev !== vipRev && st === 'ready')) dropVipCard();
+      vipRev = rev;
+      if (st === 'ready' && nk.host.has('auth.profile')) askVip();
+      const buttons = [{ type: 'button', text: st === 'ready' ? '换一个账号' : '扫码登录', primary: st !== 'ready', action: 'vipSignIn' }];
+      if (st === 'ready' || st === 'relogin') buttons.push({ type: 'button', text: '移除', action: 'vipRemove' });
+      who.push(...person(st === 'empty' ? null : nk.store.get('vipCard'), { ready: '已登录', relogin: '登录已失效，要重新扫码' }[st] || '未登录', st === 'relogin'), { type: 'row', gap: 8, children: buttons });
+    }
+    return { type: 'column', gap: 12, children: [
+      card('登录账号', ...person(c && { name: c.nick || String(c.id), avatar: c.avatar }, !c ? '未登录' : loginDead ? '登录已失效，要重新登录' : '已登录', !!c && loginDead)),
+      card('会员账号', ...who, { type: 'switch', label: '会员歌放试听片段', value: nk.store.get('allowTrial') !== false, action: 'setAllowTrial' }),
+      { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
+    ] };
+  },
+  onAction(action, payload) {
+    const v = (payload || {}).value;
+    switch (action) {
+      // 切回沿用时，单独登录过的先留着，换回来不用重新扫码
+      case 'setVipFrom': nk.store.set('vipFrom', v === 'own' ? 'own' : 'login'); return { refresh: true };
+      case 'setAllowTrial': nk.store.set('allowTrial', !!v); return { refresh: true };
+      case 'openPage': return { open: 'plugin:qqmusic' };
+      case 'vipSignIn': return nk.auth.open({ slot: 'vip' });
+      case 'vipRemove': return nk.auth.remove('vip');
+      case 'copyInfo': nk.ui.copy(debugInfo()); return { toast: '已复制' };
+      default: return null;
+    }
+  },
 
   /** 登录方式：网页登录（内嵌 QQ 互联页，手机和电脑同一套）、QQ 扫码、微信扫码 */
   // 扫码是主要方式；网页登录（账号密码 / 快捷登录）作为备选放最后
@@ -1156,7 +1655,7 @@ nk.register({
     return { image: r.bodyBase64, key, hint: '用手机 QQ 扫码，并在手机上点确认' };
   },
   /** 扫码登录第二步：轮询状态 wait / scanned / done / expired / refused */
-  async loginCheck(key) {
+  async loginCheck(key, ctx) {
     if (key.startsWith('wx:')) {
       // 微信是长轮询：一次最多挂 30 秒
       let t = '';
@@ -1164,8 +1663,7 @@ nk.register({
       const m = /window\.wx_errcode=(\d+);window\.wx_code='([^']*)'/.exec(t); if (!m) return { state: 'wait' };
       const st = qrState(Number(m[1])); if (st !== 'done') return { state: st };
       if (!m[2]) throw new Error('微信登录：获取 code 失败');
-      await finish(await call('music.login.LoginServer', 'Login', { code: m[2], strAppid: WX_APPID }, { tmeLoginType: 1 }), 1);
-      return { state: 'done' };
+      return finish(await call('music.login.LoginServer', 'Login', { code: m[2], strAppid: WX_APPID }, { tmeLoginType: 1 }), 1, ctx);
     }
     const pr = (await req('https://xui.ptlogin2.qq.com/ssl/ptqrlogin?' + qs({ u1: U1, ptqrtoken: hash33(key), ptredirect: '0', h: '1', t: '1', g: '1', from_ui: '1', ptlang: '2052', action: '0-0-' + Date.now(), js_ver: '25100115', js_type: '1', login_sig: jarGet('pt_login_sig') || '', pt_uistyle: '40', aid: '716027609', daid: '383', pt_3rd_aid: '100497308', o1vId: '', pt_js_version: 'v1.0.0' })));
     const t = pr.body;
@@ -1184,8 +1682,7 @@ nk.register({
       ui: Array.from({ length: 32 }, () => '0123456789ABCDEF'[Math.floor(Math.random() * 16)]).join('') } });
     const cm = /[?&]code=([^&]+)/.exec(a.header('location') || ''); if (!cm) throw new Error('QQ 登录：获取 code 失败');
     jar = {};
-    await finish(await call('QQConnectLogin.LoginServer', 'QQLogin', { code: cm[1] }, { tmeLoginType: 2 }), 2);
-    return { state: 'done' };
+    return finish(await call('QQConnectLogin.LoginServer', 'QQLogin', { code: cm[1] }, { tmeLoginType: 2 }), 2, ctx);
   },
 
   // ---------- 网页登录 ----------
@@ -1196,9 +1693,8 @@ nk.register({
       done: '^https://y\\.qq\\.com/portal/wx_redirect\\.html',
       hint: '用手机 QQ 扫码，或者用账号密码登录；电脑上已经登录了 QQ 时可直接点头像快捷登录' };
   },
-  async loginWebDone(url) {
+  async loginWebDone(url, cookie, ctx) {
     const m = /[?&]code=([^&#]+)/.exec(url); if (!m) throw new Error('没有拿到登录 code');
-    await finish(await call('QQConnectLogin.LoginServer', 'QQLogin', { code: m[1] }, { tmeLoginType: 2 }), 2);
-    return { state: 'done' };
+    return finish(await call('QQConnectLogin.LoginServer', 'QQLogin', { code: m[1] }, { tmeLoginType: 2 }), 2, ctx);
   },
 });
