@@ -217,6 +217,45 @@ const tests = {
     v.kv.allowTrial = true; r = plain(await v.s.stream('5', 2)); assert.deepEqual([r.trial, r.restriction, r.url], [true, 'vip', 'https://m/t.mp3']);
     r = plain(await load({ [path]: ok({ data: [{ url: null, fee: 0 }] }) }).s.stream('5', 0)); assert.equal(r.restriction, undefined, '没版权不算会员限制');
   },
+  async '取流：接口答应了却给低一档，再问一次另一条，用更好的那份；之后先走给得好的'() {
+    const path = 'song/enhance/player/url/v1', give = (level, br, type = 'mp3', fee = 0) => ok({ data: [{ url: 'http://m/' + level + '.' + type, type, br, level, fee }] });
+    const lossless = give('lossless', 999000, 'flac'), exhigh = give('exhigh', 320000);
+    const t = load({ ...SERVER, [path]: (r) => (r.ch === 'eapi' ? exhigh : lossless) });
+    let r = plain(await t.s.stream('5', 3)); assert.deepEqual([r.level, r.ext, r.kbps], ['lossless', 'flac', 999]); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
+    r = await t.s.stream('5', 3); assert.equal(r.level, 'lossless'); assert.deepEqual(t.chs(), ['weapi'], '之后先走给得好的，不多发');
+    await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '别的功能照走客户端');
+    await t.s.onAction('copyInfo'); assert.match(t.nk.copied, /客户端接口 → 网页接口 给的音质偏低/); assert.match(t.nk.copied, /取歌 要无损 给无损 999kbps fee=0 网页接口/);
+    t.wait(61); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['eapi', 'weapi'], '过一小时再回客户端看看'); t.wait(61); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['weapi'], '还是低就歇得更久');
+    // 写着无损、给的却是 MP3，也算低
+    const lie = load({ ...SERVER, [path]: (x) => (x.ch === 'eapi' ? give('lossless', 128000) : lossless) }); assert.equal((await lie.s.stream('5', 3)).ext, 'flac');
+    const both = load({ ...SERVER, [path]: give('lossless', 128000) }); assert.equal((await both.s.stream('5', 3)).level, 'standard', '显示和缓存按实际给的档位');
+    // 要什么给什么的，一次都不多问；用户指定了接口的也不问
+    for (const [i, n] of [[2, 1], [0, 1]]) { const x = load({ ...SERVER, [path]: exhigh }); await x.s.stream('5', i); assert.equal(x.chs().length, n); }
+    for (const ch of ['eapi', 'weapi']) { const x = load({ ...SERVER, [path]: exhigh }, { store: { transport: ch } }); assert.equal((await x.s.stream('5', 3)).level, 'exhigh'); assert.deepEqual(x.chs(), [ch]); }
+    // 会员播放账号走同一段，也不往本机写东西
+    const v = load({ ...SERVER, [path]: (x) => (x.ch === 'eapi' ? exhigh : lossless) }), before = plain(v.kv);
+    assert.equal((await v.s.resolvePlayback('5', 3, null, { credential: { cookie: 'MUSIC_U=vip9' }, slot: 'vip' })).level, 'lossless'); assert.deepEqual(plain(v.kv), before);
+  },
+  async '取流：两条一样低时用手上这份，连着三首都一样就不再多问；这首本来就没有更高的，一次都不问'() {
+    const path = 'song/enhance/player/url/v1', exhigh = ok({ data: [{ url: 'http://m/a.mp3', type: 'mp3', br: 320000, level: 'exhigh', fee: 8 }] });
+    const t = load({ ...SERVER, [path]: exhigh }), n = [];
+    for (let i = 1; i <= 5; i++) { assert.equal((await t.s.stream(String(i), 3)).level, 'exhigh'); n.push(t.chs().length); }
+    assert.deepEqual(n, [2, 2, 2, 1, 1]); assert.equal(Object.keys(t.kv.route || {}).length, 0, '不算客户端接口不好');
+    t.wait(361); await t.s.stream('6', 3); assert.equal(t.chs().length, 2); await t.s.stream('7', 3); assert.equal(t.chs().length, 1, '隔 6 小时只再看一首');
+    await t.s.setCookie('MUSIC_U=u2; __csrf=c'); t.chs(); await t.s.stream('8', 3); assert.equal(t.chs().length, 2, '换了账号重新看');
+    const br = (x) => ({ br: x, size: 1 }), info = (o) => ({ 'v3/song/detail': ok({ songs: [{ ...song, l: br(128000), m: br(192000), h: br(320000), sq: null, hr: null, ...o }] }) });
+    const m = load({ ...SERVER, ...info({}), [path]: exhigh }); await m.s.details(['5']); m.chs(); await m.s.stream('5', 3); assert.deepEqual(m.chs(), ['eapi'], '这首最高就是极高');
+    const q = load({ ...SERVER, ...info({ sq: br(900000) }), [path]: exhigh }); await q.s.details(['5']); q.chs(); await q.s.stream('5', 3); assert.deepEqual(q.chs(), ['eapi', 'weapi'], '这首有无损，没给就要问');
+  },
+  async '取流：另一条没连上、被拦或只给试听，不影响手上能放的这份'() {
+    const path = 'song/enhance/player/url/v1', exhigh = ok({ data: [{ url: 'http://m/a.mp3', type: 'mp3', br: 320000, level: 'exhigh', fee: 1 }] });
+    for (const bad of [NET, risk, { code: 301 }, { __text: '<html>' }, ok({ data: [] }), ok({ data: [{ url: 'http://m/t.flac', type: 'flac', br: 999000, level: 'lossless', fee: 1, freeTrialInfo: { start: 0 } }] })]) {
+      const t = load({ ...SERVER, [path]: (r) => (r.ch === 'eapi' ? exhigh : bad) }), r = plain(await t.s.stream('5', 3));
+      assert.deepEqual([r.url, r.level, r.trial, r.error], ['https://m/a.mp3', 'exhigh', undefined, undefined], JSON.stringify(bad));
+      assert.equal(t.log[1].req.timeout, 4, '已经有能放的，不久等');
+      assert.equal((await t.s.stream('5', 3)).level, 'exhigh'); assert.equal(t.log[2].ch, 'eapi');
+    }
+  },
   async '会员播放账号：只用它自己的凭证，不碰主账号'() {
     const path = 'song/enhance/player/url/v1', vip = { credential: { cookie: 'MUSIC_U=vip9; __csrf=v' }, slot: 'vip' };
     const t = load(SERVER), before = plain(t.kv); const r = plain(await t.s.resolvePlayback('5', 3, null, vip));
