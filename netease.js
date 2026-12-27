@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.2.0
+// @version 2.2.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -15,7 +15,7 @@
 // @details 单曲 / 专辑 / 歌手 / 歌单 / 用户 / 歌词搜索
 // @details 逐字歌词与翻译，每日推荐、私人 FM、歌单广场、排行榜
 // @details 评论与楼中楼、MV、电台、云盘
-// @details 两条接口：默认模拟手机客户端，连不上或被拦时自动换网页接口；在 设置 → 播放 里能指定只走哪条
+// @details 两条接口：默认模拟手机客户端，连不上、被拦或给的音质偏低时自动换网页接口；在 设置 → 播放 里能指定只走哪条
 // @details 会员播放账号：主账号放不了的会员歌，可以另外扫码登录一个会员号来在线播放，凭证存在系统密钥库
 // @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
@@ -27,7 +27,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -37,7 +37,7 @@ const EAPI_KEY = 'e82ckenh8dichen8', EAPI_SEP = '-36cd479b6b5-';
 // 模拟的手机客户端：这几项要互相对得上
 const APP = { os: 'android', appver: '9.0.50', versioncode: '9000050', osver: '14', mobilename: 'Pixel 8', channel: 'official' };
 const APP_UA = 'NeteaseMusic/9.0.50.240328181205(9000050);Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
-const LEVELS = ['standard', 'higher', 'exhigh', 'lossless', 'hires'];
+const LEVELS = ['standard', 'higher', 'exhigh', 'lossless', 'hires'], TIERS = ['标准', '较高', '极高', '无损', 'Hi-Res'];
 const AUTH_KEYS = ['MUSIC_U', '__csrf', 'MUSIC_A_T', 'MUSIC_R_T', 'NMTID'];
 
 // ---------- 发请求 ----------
@@ -110,9 +110,9 @@ async function send(ch, rel, data, o) {
 //   改数据（write）：只发一次。换一条重发可能做两遍，所以这次报错，记下来，下次点的时候走另一条。
 // 换过之后要歇一阵再回去试，越试不通歇得越久；被风控拦下的，歇够之前不再发。
 const NAMES = { eapi: '客户端接口', weapi: '网页接口' };
-const WHY = { net: '没连上', page: '返回的不是数据', risk: '被风控拦截', reply: '返回不对' };
+const WHY = { net: '没连上', page: '返回的不是数据', risk: '被风控拦截', reply: '返回不对', low: '给的音质偏低' };
 /** 歇多久（分钟）：第一次、最多 */
-const REST = { net: [2, 30], page: [2, 30], risk: [2, 30], reply: [60, 1440] };
+const REST = { net: [2, 30], page: [2, 30], risk: [2, 30], reply: [60, 1440], low: [60, 1440] };
 const transport = () => { const m = nk.store.get('transport'); return m === 'eapi' || m === 'weapi' ? m : 'auto'; };
 const codeOf = (j) => Number(j.code === undefined ? 200 : j.code);
 const isRisk = (c) => c === -460 || c === -462;
@@ -136,9 +136,10 @@ function takeRest(id, why) {
   rest[id] = { until: Date.now() + Math.min(first * 2 ** (n - 1), max) * 60000, n, why };
   saveRest();
 }
-function worked(ch, key) {
+/** 这条好了，把记着的清掉。音质偏低的不在这里清：接口答应了不等于给够了，由取歌那边看过档位再说（quality） */
+function worked(ch, key, quality) {
   let hit = false;
-  for (const id of [ch, ch + ' ' + key]) if (!resting(id) && rest[id]) { delete rest[id]; hit = true; }
+  for (const id of [ch, ch + ' ' + key]) if (!resting(id) && rest[id] && (quality || rest[id].why !== 'low')) { delete rest[id]; hit = true; }
   if (hit) saveRest();
 }
 /** 自动时现在主要走哪条（设置里显示） */
@@ -160,7 +161,8 @@ function restFor(ch, key, why) {
   if (why === 'net') return takeRest(ch, 'net');
   takeRest(ch + ' ' + key, why);
   // 好几个路径都被拦，多半是整条被盯上了：先换到另一条
-  if (why !== 'reply' && Object.keys(rest).filter((id) => id.startsWith(ch + ' ') && rest[id].why !== 'reply' && resting(id)).length >= 3) takeRest(ch, why);
+  const blocked = (w) => w !== 'reply' && w !== 'low';
+  if (blocked(why) && Object.keys(rest).filter((id) => id.startsWith(ch + ' ') && blocked(rest[id].why) && resting(id)).length >= 3) takeRest(ch, why);
 }
 /**
  * 发一个请求，返回 send 的结果（返回码由调用的地方看）。
@@ -244,9 +246,18 @@ async function nosUpload(jpegBase64, prefix) {
 // ---------- 数据转换 ----------
 const pic = (u) => u ? u.replace(/^http:/, 'https:').split('?')[0] : null;
 const year = (ms) => ms > 0 ? String(new Date(ms).getFullYear()) : '';
+/** 每首歌最高有哪一档（歌曲资料里带着）：拿到的已经是这首的最高档，就不用再问另一条接口 */
+const tops = new Map();
+function noteTop(s) {
+  const i = [s.l, s.m, s.h, s.sq, s.hr].reduce((v, x, n) => (x && x.br > 0 ? n : v), -1);
+  if (i < 0 || !('sq' in s)) return;
+  tops.delete(String(s.id)); tops.set(String(s.id), i);
+  if (tops.size > 3000) tops.delete(tops.keys().next().value);
+}
 function song(s) {
   const ar = s.ar || s.artists || [], al = s.al || s.album || {};
   const named = ar.filter(a => a.name);
+  noteTop(s);
   return {
     id: String(s.id), title: s.name, artist: named.map(a => a.name).join(' / ') || '未知艺人', album: al.name || '',
     duration: s.dt || s.duration || 0, cover: pic(al.picUrl), artists: named.map(a => ({ id: String(a.id), name: a.name })),
@@ -314,35 +325,71 @@ async function uid() {
 function saveCookie(text) {
   const ck = authCookie(text);
   if (!ck) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
-  nk.store.set('cookie', ck); uidCache = null;
+  nk.store.set('cookie', ck); uidCache = null; low = {};
+}
+const STREAM = 'song/enhance/player/url/v1';
+/** 实际是哪一档。照返回里写的来；没写、或者写着无损给的却是 MP3 这类，按格式和码率算 */
+function levelOf(d, asked) {
+  const type = (d.type || '').toLowerCase(), br = Number(d.br) || 0, i = LEVELS.indexOf(d.level), lossy = !!type && type !== 'flac';
+  if (d.level && i < 0) return LEVELS.length - 1;   // 比 Hi-Res 还高的几种
+  const guess = lossy ? (br >= 256000 ? 2 : br >= 160000 ? 1 : br > 0 ? 0 : Math.min(asked, 2)) : type ? Math.max(3, asked) : asked;
+  return i < 0 || (lossy && i > 2) ? guess : i;
 }
 /**
+ * 拿到的比要的低时，要不要再问另一条接口。多数时候两条一样低（没会员、这首没有更高的），连着 3 首都没问出更好的就停 6 小时；
+ * 免费歌和会员歌、不同的档位、知不知道这首最高有哪档，都分开算。只在内存里记，换账号就清掉
+ */
+let low = {};
+const LOW_TRIES = 3, LOW_REST = 6 * 3600000;
+function mayAskOther(k) { const x = low[k]; return !x || x.n < LOW_TRIES || x.until < Date.now(); }
+function askedOther(k, better) {
+  if (better) { delete low[k]; return; }
+  const x = low[k], n = x && x.n < LOW_TRIES ? x.n + 1 : x ? LOW_TRIES : 1;
+  low[k] = { n, until: Date.now() + LOW_REST };
+}
+/** 最近几次取到哪一档，给「复制排查信息」用，不记是哪首歌 */
+function noteGot(x) { if (keep) nk.store.set('streamLog', [Object.assign({ at: Date.now() }, x)].concat(nk.store.get('streamLog') || []).slice(0, 10)); }
+
+/**
  * 取播放地址：从要的音质往下找。{ item } 完整的；{ trial } 只有试听；vip 是不是会员限制；error 给人看的原因。
- * 客户端接口答了、但给不出完整的，自动时再问一次网页接口，两边认的登录可能不一样
+ * 接口常常答应了、给的却是低一档，所以要看实际给的是哪一档。自动时，给不出完整的、或者比该有的低，就再问一次另一条接口，用更好的那份
  */
 async function fetchStream(id, quality, own) {
   const top = Math.min(Math.max(Number(quality) || 0, 0), LEVELS.length - 1), out = { item: null, trial: null, vip: false, error: '没有可用的播放地址（无版权或需要 VIP）' };
-  const ask = async (level, o) => {
-    const { j, ch } = await call('song/enhance/player/url/v1', { ids: `[${id}]`, level, encodeType: 'flac' }, Object.assign({ ok: (x) => Array.isArray(x.data) }, own, o));
+  const ask = async (i, o) => {
+    const { j, ch } = await call(STREAM, { ids: `[${id}]`, level: LEVELS[i], encodeType: 'flac' }, Object.assign({ ok: (x) => Array.isArray(x.data) }, own, o));
     if (codeOf(j) !== 200) throw new Error(codeOf(j) === 301 ? '请先登录网易云' : (j.message || j.msg || '接口错误') + '（' + codeOf(j) + '）');
-    const d = (j.data || [])[0] || {};
+    const d = (j.data || [])[0] || {}, at = levelOf(d, i), got = { ch, at, fee: Number(d.fee) || 0, full: null };
     if (d.fee === 1) out.vip = true;
-    if (!d.url) return ch;
-    const item = { url: d.url.replace(/^http:/, 'https:'), ext: (d.type || '').toLowerCase(), kbps: Math.round((d.br || 0) / 1000), level: d.level || level };
-    if (!d.freeTrialInfo) out.item = item;
-    else { out.vip = true; out.trial = out.trial || item; out.error = '这首歌只有试听片段，需要 VIP'; }
-    return ch;
+    if (!d.url) return got;
+    const item = { url: d.url.replace(/^http:/, 'https:'), ext: (d.type || '').toLowerCase(), kbps: Math.round((d.br || 0) / 1000), level: LEVELS[at] };
+    if (!d.freeTrialInfo) got.full = item;
+    else if (!out.item) { out.vip = true; out.trial = out.trial || item; out.error = '这首歌只有试听片段，需要 VIP'; }
+    return got;
   };
-  let app = false;
+  let app = false, got = null;
   for (let i = top; i >= 0 && !out.item; i--) {
-    try { app = (await ask(LEVELS[i])) === 'eapi' || app; } catch (e) {
+    try { got = await ask(i); out.item = got.full; app = got.ch === 'eapi' || app; } catch (e) {
       out.error = e.message || out.error;
       if (e.why || e.code || /^网络错误/.test(out.error)) return out;   // 换音质也没用，别再试
     }
   }
-  if (!out.item && app && transport() === 'auto') {
-    try { await ask(LEVELS[top], { only: 'weapi' }); if (out.item) { restFor('eapi', pathKey('song/enhance/player/url/v1'), 'reply'); noteSwitch('song/enhance/player/url/v1', 'eapi', 'weapi', 'reply'); } } catch (e) { /* 保留前面的原因 */ }
+  const auto = transport() === 'auto', first = got && got.ch, want = Math.min(top, tops.has(String(id)) ? tops.get(String(id)) : top);
+  if (!out.item && app && auto) {
+    try { got = await ask(top, { only: 'weapi' }); out.item = got.full; if (out.item) { restFor('eapi', STREAM, 'reply'); noteSwitch(STREAM, 'eapi', 'weapi', 'reply'); } } catch (e) { /* 保留前面的原因 */ }
+  } else if (out.item && got.at < want && auto) {
+    const other = first === 'eapi' ? 'weapi' : 'eapi', k = [got.fee, top, got.at, tops.has(String(id)) ? 1 : 0].join(' ');
+    // 另一条正歇着就别碰；等的时间也给短一点，已经有能放的了
+    if (!resting(other) && !resting(other + ' ' + STREAM) && mayAskOther(k)) {
+      const had = got; let x = null;
+      try { x = await ask(top, { only: other, timeout: 4 }); } catch (e) { /* 用手上这份 */ }
+      const better = !!(x && x.full && x.at > had.at);
+      askedOther(k, better);
+      if (better) { got = x; out.item = x.full; restFor(first, STREAM, 'low'); noteSwitch(STREAM, first, other, 'low'); }
+    }
   }
+  if (out.item && got.at >= want) worked(got.ch, STREAM, true);
+  if (out.item) noteGot({ want: top, has: tops.has(String(id)) ? tops.get(String(id)) : -1, at: got.at, kbps: out.item.kbps, fee: got.fee, ch: got.ch });
   return out;
 }
 const weblog = (action, json) => api('feedback/weblog', { logs: JSON.stringify([{ action, json }]) }, { write: true, web: true, app: { host: 'clientlog.music.163.com' } });
@@ -573,7 +620,8 @@ function debugInfo() {
   resting('eapi');
   return ['网易云 ' + VERSION + ' · ' + LANES.find((x) => x.value === transport()).label + ' · ' + laneText()]
     .concat(Object.keys(rest).filter(resting).map((id) => '歇着 ' + id + ' ' + WHY[rest[id].why] + ' 到 ' + clock(rest[id].until)))
-    .concat((nk.store.get('routeLog') || []).map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why])).join('\n');
+    .concat((nk.store.get('routeLog') || []).map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why]))
+    .concat((nk.store.get('streamLog') || []).map((x) => clock(x.at) + ' 取歌 要' + TIERS[x.want] + ' 给' + TIERS[x.at] + ' ' + x.kbps + 'kbps' + (x.has >= 0 ? ' 这首最高' + TIERS[x.has] : '') + ' fee=' + x.fee + ' ' + NAMES[x.ch])).join('\n');
 }
 /** Beta 插件交过来的登录和设置（用户在 Beta 的设置页点「搬过去」才会来）：这边已经登录了就不动 */
 async function takeOver(d) {
@@ -1102,7 +1150,7 @@ nk.register({
   },
   /** 粘贴 Cookie 登录（至少要有 MUSIC_U） */
   async setCookie(text) { saveCookie(text); return { state: 'done' }; },
-  async logout() { nk.store.set('cookie', null); uidCache = null; },
+  async logout() { nk.store.set('cookie', null); uidCache = null; low = {}; },
 
   // ---------- 换设备时搬账号（宿主 accounts.migrate） ----------
   exportCredentials() { return loggedIn() ? { format: 'ncm-v1', cookie: cookie() } : null; },
