@@ -17,7 +17,7 @@ npx wrangler deploy              # 部署，最后一行是服务地址
 npx wrangler secret put ROOM_KEY # 设开房口令，至少 12 位，自己随便编一串长的
 ```
 
-然后在 NEKOPLAY 里：播放列表 → 一起听 → 填地址和口令。口令只有开房间的人要填，朋友只要邀请链接。
+然后在 NEKOPLAY 里：曲库（电脑在侧栏）→ 一起听 → 自建房间 → 中转服务，填地址和口令。口令只有开房间的人要填，朋友只要邀请链接。
 
 - **地址**：默认是 `https://nekoplay-together.你的子域.workers.dev`。有人反映 `workers.dev` 在中国大陆连不上；要给大陆的朋友用，稳妥些就在 Cloudflare 的 Workers → 这个服务 → 设置 → 域和路由 里绑一个自己的域名。
 - **换口令**：再执行一次 `npx wrangler secret put ROOM_KEY`。换了以后，正开着的房间和旧邀请一起失效。
