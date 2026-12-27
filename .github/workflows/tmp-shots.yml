@@ -1,0 +1,21 @@
+name: tmp-shots
+on:
+  push:
+    branches: [claude/project-thread-hzde35]
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { path: _plugins }
+      - uses: actions/checkout@v5
+        with: { repository: acnekot/NEKOPLAY, path: host, ref: claude/project-thread-hzde35 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21, cache: gradle, cache-dependency-path: 'host/**/*.gradle*' }
+      - working-directory: host/desktop
+        env: { NEKOPLAY_PLUGINS_DIR: "${{ github.workspace }}/_plugins", SHOT_DIR: "${{ github.workspace }}/shots", SHOT_AVATAR: "https://github.com/acnekot.png?size=200" }
+        run: |
+          chmod +x gradlew; sudo apt-get install -y -q fonts-noto-cjk >/dev/null 2>&1
+          ./gradlew test --tests '*PluginReplacesTest*' --tests '*SourceSessionsTest*' --tests '*PluginFeatures*' --tests '*PluginRepoTest*' --no-daemon || { find build/test-results -name '*.xml' -exec grep -l '<failure' {} + | xargs cat | head -c 9000; touch failed; }
+          for f in $(ls ../../shots/{settings,netease}*.png 2>/dev/null); do echo "PNG $(basename $f)"; base64 -w0 $f; echo; done
+          [ ! -e failed ]
