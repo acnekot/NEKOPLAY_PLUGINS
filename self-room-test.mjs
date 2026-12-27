@@ -30,7 +30,8 @@ tests['开房声音不断；朋友用别的音源放同一首，进度对得上'
   const { clock, relay, room, A, B } = await setup();
   assert.match(A.copied, /^https:\/\/listen\.example\.com\/r\/[2-9A-Z]{12}$/); assert.equal(A.player.loads, 1, '开房不重新打开正在放的歌');
   assert.deepEqual(room.list.map((x) => x.title), ['歌500', '歌501', '歌502', '歌503']); same(A, room, '房主'); same(B, room, '朋友');
-  assert.equal(B.player.track.source, 'qqmusic'); assert.match(B.text(), /这首用「QQ 音乐」放/); assert.match(B.text(), /和 听众 1（房主） 一起听/); assert.equal(A.lamp + B.lamp, 'okok');
+  assert.equal(B.player.track.source, 'qqmusic'); assert.match(B.text(), /听众 1 的房间\n在线\n2 人 · 正在一起听/); assert.match(B.page('room/people'), /听众 1\n房主\n听众 2（我）/);
+  B.page('room/list'); assert.deepEqual(B.tree.children.at(-1), { type: 'queue', id: 'room', source: true, notes: { 503: '待匹配' } }, '还没轮到的最后一首没找过'); assert.equal(A.lamp + B.lamp, 'okok');
   await clock.run(10_000); assert.deepEqual(B.player.queue.slice(0, 3).map((t) => t.source), ['qqmusic', 'qqmusic', 'qqmusic'], '后面两首先找好，换进列表');
   assert.equal(B.player.loads, 1, '换列表不打断正在放的'); assert.deepEqual(B.pairs, ['wss://' + ADDR]);
   const all = relay.log.join('\n'); for (const s of ['MUSIC_U', 'local', 'http://', KEY]) assert.ok(!all.includes(s), '不该发出去：' + s);
@@ -99,11 +100,28 @@ tests['额度用完、口令不对、房间没了、地址不对都说清楚'] =
   assert.match((await A.act('leave')).toast, /房间已结束/); await clock.run(1000); assert.match(B.text(), /房间已经结束，这份列表接着放/); assert.ok(heard(B).playing); assert.equal(B.lamp, ''); assert.equal(B.player.slot.stepped, false);
   assert.match((await A.act('join', 'https://' + ADDR + '/r/ROOM2345678A')).toast, /已经结束/); assert.equal(room.open, false);
   A.answers = ['随便写', '']; assert.match((await A.act('server')).toast, /认不出来/); A.answers = [ADDR, 'wrong-key-00000']; await A.act('server'); assert.match((await A.act('createSelf')).toast, /口令不对/); assert.equal(A.player.slot, null, '没开成不动列表');
-  A.net = false; assert.match((await A.act('createSelf')).toast, /连不上中转服务/); A.net = true; A.pairOk = false; assert.match((await A.act('createSelf')).toast, /没有允许/); A.answers = ['']; await A.act('server'); assert.match(A.text(), /还没填中转服务的地址/); assert.equal(A.secure.has('roomKey'), false);
+  A.net = false; assert.match((await A.act('createSelf')).toast, /连不上中转服务/); A.net = true; A.pairOk = false; assert.match((await A.act('createSelf')).toast, /没有允许/); A.answers = ['']; await A.act('server'); assert.match(A.text(), /还没填地址和口令/); assert.equal(A.secure.has('roomKey'), false);
 };
-tests['还没填地址、本体太旧：说明原因，网易云房间照常'] = async () => {
-  const clock = new Clock(), server = new Server(clock), relay = new Relay(clock), A = new App(clock, server, 'tokA', 'netease', { relay }); assert.match(A.text(), /自建房间：还没填中转服务的地址/); assert.doesNotMatch(A.text(), /开自建房间/); assert.match(A.text(), /开网易云房间/);
-  A.old = true; A.restart(); assert.doesNotMatch(A.text(), /自建/); assert.match((await A.act('join', 'https://' + ADDR + '/r/ROOM2345678A')).toast, /需要更新 NEKOPLAY/); A.play([500]); await clock.run(1000); assert.match((await A.act('create')).toast, /房间开好了/);
+tests['首页分两栏：自建那边不提网易云，网易云那边不提中转服务；没装网易云插件也能用自建'] = async () => {
+  const clock = new Clock(), server = new Server(clock), relay = new Relay(clock), A = new App(clock, server, 'tokA', 'netease', { relay }), col = async (x) => { await A.act('side', x); return A.page('').split('\n').slice(4).join('\n'); };
+  assert.match(await col('self'), /还没填地址和口令/); assert.doesNotMatch(await col('self'), /\n开房间\n|网易云/); assert.match(await col('ncm'), /开房间/); assert.doesNotMatch(await col('ncm'), /中转|地址/);
+  A.noNcm = true; A.restart(); assert.doesNotMatch(await col('self'), /网易云/); assert.match(await col('ncm'), /先安装「网易云音乐」插件[\s\S]*插件中心/); assert.doesNotMatch(await col('ncm'), /邀请链接/);
+  A.answers = [ADDR, KEY]; await A.act('server'); A.play([{ id: '@qqmusic:9', source: 'qqmusic', title: '歌9', duration: 60_000 }]); A.sources = ['qqmusic']; await clock.run(1000); assert.match((await A.act('createSelf')).toast, /房间开好了/);
+  assert.match((await A.act('join', 'https://163cn.tv/abc')).toast, /这是网易云的邀请，先安装/); assert.match((await A.act('join', '随便')).toast, /没有认出/); assert.doesNotMatch(A.text(), /网易云/);
+};
+tests['进房就打开房间页，悬浮窗跟着房间变；离开后回到首页，悬浮窗收掉'] = async () => {
+  const { clock, relay, A, B } = await setup(); const ROOM = 'plugin:listen_together/room'; assert.deepEqual(B.float, { title: '歌500', cover: '', tone: 'ok', status: '在线', sub: '2 人', open: ROOM });
+  A.player.load(2, true); await clock.run(6000); assert.equal(B.float.title, '歌502'); await B.act('mine'); await clock.run(1500); assert.equal(B.float.title, '歌502', '听自己的列表时还写着房间在放什么'); assert.match(B.page('room'), /接着听房间/);
+  assert.match(B.page(''), /听众 1 的房间\n2 人 · 正在放 歌502\n在线/); assert.ok(!B.tree.children.some((x) => x.type === 'input'), '已经在房间里就不用再进'); await B.act('back'); await clock.run(3000); assert.ok(B.player.slot.active); assert.doesNotMatch(B.page('room'), /接着听房间/);
+  relay.cut(B); await clock.run(8000); assert.equal(B.float.tone, 'bad'); assert.equal(B.float.status, '掉线'); relay.cut(B, true); await clock.run(16_000);
+  const out = await B.act('leave'); assert.equal(out.open, 'plugin:listen_together'); assert.equal(out.replace, true); assert.equal(B.float, null); assert.match(B.page('room'), /现在没有在房间里\n回到一起听/);
+  assert.equal((await B.act('join', A.copied)).open, ROOM); await clock.run(1000); await A.act('leave'); await clock.run(1000); assert.equal(B.float, null); assert.match(B.page('room'), /房间已经结束，这份列表接着放\n听自己的列表\n回到一起听/);
+};
+tests['在一种房间里去另一种：先问一句，答应了才离开'] = async () => {
+  const { clock, server, relay, room, A } = await setup({ a: {}, join: false }); A.stores.netease.set('cookie', JSON.stringify('MUSIC_U=tokA; __csrf=abc')); await clock.run(3000);
+  await A.act('side', 'ncm'); assert.match(A.page(''), /你在自建房间里/); A.confirm = false; assert.equal((await A.act('create')).toast, undefined); assert.ok(room.open); assert.equal(server.room, null);
+  A.confirm = true; assert.match((await A.act('create')).toast, /房间开好了/); await clock.run(3000); assert.equal(room.open, false, '自建的结束了'); assert.ok(server.room); assert.match(A.page('room'), /房间开着/); assert.equal(A.float.sub, '1 人');
+  assert.match((await A.act('createSelf')).toast, /房间开好了/); await clock.run(3000); assert.equal(server.room, null); assert.equal([...relay.rooms.values()].at(-1).open, true); same(A, [...relay.rooms.values()].at(-1), '换回自建');
 };
 tests['空着开房：等人加歌，把自己的列表加进去'] = async () => {
   const { clock, room, A, B } = await setup({ n: 0, join: false }); assert.match(A.text(), /等人加歌/);
@@ -124,7 +142,7 @@ tests['切回自己的列表：房间照走，回来接上；点别的列表也�
 };
 tests['重开应用回到房间；房主重开还是房主；停用就离开'] = async () => {
   const { clock, relay, room, A, B } = await setup(); for (const c of [...A.conns]) c.lose(1006); A.restart(); assert.match(A.text(), /回到上次的房间/); await clock.run(20_000); assert.ok(at(room).playing);
-  assert.match((await A.act('resume')).toast, /回到房间/); await clock.run(6000); same(A, room, '回来'); await A.act('more'); assert.match(A.text(), /结束房间/); B.life('disable'); await clock.run(1000); assert.equal(room.members().length, 1);
+  assert.match((await A.act('resume', undefined, { kind: 'self' })).toast, /回到房间/); await clock.run(6000); same(A, room, '回来'); assert.match(A.text(), /结束房间/); B.life('disable'); await clock.run(1000); assert.equal(room.members().length, 1);
   await A.act('nick', '小猫'); await clock.run(500); assert.equal(room.members()[0].name, '小猫'); assert.equal(relay.rooms.size, 1);
 };
 tests['排查信息里没有地址、房间号、口令、名字；长列表只交一段'] = async () => {
@@ -140,20 +158,23 @@ tests['随机播放：谁开都一样，两边同一个顺序，不断；关掉�
 };
 tests['只有管理员能控制：普通成员的操作不算，按下一首当投票，能加歌'] = async () => {
   const { clock, room, A, B } = await setup(); const me = room.members()[1].id, both = (w) => { same(A, room, w); same(B, room, w); };
-  await A.act('more'); await B.act('more'); assert.match(A.text(), /谁能控制[\s\S]*设管理员/); assert.doesNotMatch(B.text(), /谁能控制|设管理员/); await A.act('perm', 'role'); await clock.run(500); assert.match(B.text(), /投票切歌[\s\S]*投票暂停/); assert.doesNotMatch(B.text(), /播放模式/);
+  assert.match(A.text(), /谁能控制[\s\S]*设管理员/); assert.doesNotMatch(B.text(), /谁能控制|设管理员/); await A.act('perm', 'role'); await clock.run(500); assert.match(B.text(), /投票切歌[\s\S]*投票暂停/); assert.doesNotMatch(B.text(), /列表循环/);
   B.player.seek(50_000); await clock.run(6000); assert.match(B.toasts.at(-1), /只有管理员能控制/); both('拖进度拉回来'); B.player.load(3, true); await clock.run(6000); assert.equal(at(room).title, '歌500'); both('切歌拉回来');
   B.player.toggle(); await clock.run(3000); assert.ok(at(room).playing, '暂停只停自己'); assert.match(B.text(), /只停了你自己/); B.player.toggle(); await clock.run(4000); both('接回来');
   const l = titles(B).join(); B.player.put(B.player.queue.slice(0, 2), 0); B.player.mark(); await clock.run(3000); assert.equal(titles(B).join(), l, '删歌不算'); assert.equal(room.list.length, 4); B.player.execute({ op: 'add', tracks: [{ ...track('x', 'qqmusic'), id: '@qqmusic:77', title: '歌77' }], after: 'current' }); await clock.run(3000); assert.equal(room.list[1].title, '歌77', '能加歌'); assert.deepEqual(titles(A), titles(B));
   // 两个人的房间过半是两票：一个人投不够，房主点同意就切
   B.player.next(); await clock.run(3000); assert.equal(at(room).title, '歌500'); assert.match(B.toasts.at(-1), /已投票切歌/); same(B, room, '投票时照常放'); assert.match(A.text(), /投票切歌：1\/2，听众 2 发起\n同意切歌/); await A.act('vote', undefined, { what: 'next' }); await clock.run(5000); assert.equal(at(room).title, '歌77'); both('投票通过'); assert.doesNotMatch(A.text(), /投票切歌/);
   assert.match((await B.act('vote', undefined, { what: 'pause' })).toast, /已投票暂停/); assert.match((await B.act('vote', undefined, { what: 'pause' })).toast, /已经投过了/); await clock.run(46_000); assert.ok(at(room).playing); assert.match(B.text(), /投票暂停/); assert.doesNotMatch(B.text(), /1\/2/, '过期就没了');
-  A.pick = [me]; await A.act('admins'); await clock.run(500); assert.match(A.text(), /听众 2（管理员）/); B.player.toggle(); await clock.run(3000); assert.equal(at(room).playing, false, '当了管理员就能控制'); B.player.toggle(); await clock.run(4000); both('继续'); A.pick = []; await A.act('admins'); await clock.run(500); assert.doesNotMatch(A.text(), /管理员）/);
-  for (const c of [...A.conns]) c.lose(1006); A.restart(); await clock.run(1000); assert.match(B.text(), /现在由你管理/); B.player.toggle(); await clock.run(2000); assert.equal(at(room).playing, false); await A.act('resume'); await clock.run(3000); assert.doesNotMatch(B.text(), /由你管理/); await A.act('more'); assert.match(A.text(), /谁能控制/);
+  A.pick = [me]; await A.act('admins'); await clock.run(500); assert.match(A.text(), /听众 2\n管理员/); B.player.toggle(); await clock.run(3000); assert.equal(at(room).playing, false, '当了管理员就能控制'); B.player.toggle(); await clock.run(4000); both('继续'); A.pick = []; await A.act('admins'); await clock.run(500); assert.doesNotMatch(A.text(), /听众 2\n管理员/);
+  for (const c of [...A.conns]) c.lose(1006); A.restart(); await clock.run(1000); assert.match(B.text(), /现在由你管理/); B.player.toggle(); await clock.run(2000); assert.equal(at(room).playing, false); await A.act('resume', undefined, { kind: 'self' }); await clock.run(3000); assert.doesNotMatch(B.text(), /由你管理/); assert.match(A.text(), /谁能控制/);
 };
-tests['聊天：两边都看得到，收起来时数新的；掉线重连不刷屏；不进排查信息'] = async () => {
-  const { clock, relay, A, B } = await setup(); assert.match(A.text(), /聊天\n/); await B.act('chat'); await B.act('say', '这首好听'); await clock.run(500); assert.match(A.text(), /聊天（1 条新的）/); assert.match(B.text(), /听众 2 进来了\n我：这首好听/);
-  await A.act('chat'); assert.match(A.text(), /听众 2：这首好听/); await A.act('chat'); assert.match(A.text(), /聊天\n/); assert.doesNotMatch(A.text(), /条新的/); await B.act('say', '再来一句'); await clock.run(300); await B.act('say', '太快了'); await clock.run(300); assert.match(B.toasts.at(-1), /发得太快/); await A.act('chat'); assert.doesNotMatch(A.text(), /太快了/);
-  relay.cut(B); await clock.run(3000); assert.match(A.text(), /听众 2 离开了/); relay.cut(B, true); await clock.run(8000); assert.doesNotMatch(A.text(), /听众 2 离开了/); assert.match(B.text(), /这首好听/, '重连后还在'); await A.act('diag'); assert.ok(!A.copied.includes('好听'));
+tests['聊天：两边都看得到，没看时数新的；掉线重连不刷屏；没发出去的放回输入框；不进排查信息'] = async () => {
+  const { clock, relay, A, B } = await setup(), chat = (x) => x.page('room/chat'), label = (x) => x.page('room/list').match(/聊天.*/)[0]; assert.equal(label(A), '聊天'); await B.act('say', '这首好听'); await clock.run(500);
+  assert.equal(label(A), '聊天 1'); assert.match(chat(B), /听众 2 进来了\n[^\n]*这首好听/); assert.equal(B.tree.stick, 'end'); assert.deepEqual([B.tree.children.at(-1).mine, B.tree.footer.action], [true, 'say']);
+  assert.match(chat(A), /这首好听/); assert.deepEqual([A.tree.children.at(-1).mine, A.tree.children.at(-1).name], [false, '听众 2']); assert.equal(label(A), '聊天', '看了就不数了');
+  await clock.run(1000); await B.act('say', '再来一句'); await B.act('say', '太快了'); await clock.run(300); assert.match(B.toasts.at(-1), /发得太快/); chat(B); assert.equal(B.tree.footer.value, '太快了'); assert.equal(B.tree.footer.rev, 1); assert.doesNotMatch(chat(A), /太快了/);
+  relay.cut(B); assert.match((await B.act('say', '断着说的')).toast, /没发出去/); chat(B); assert.equal(B.tree.footer.value, '断着说的'); await clock.run(3000); assert.match(chat(A), /听众 2 离开了/);
+  relay.cut(B, true); await clock.run(8000); assert.doesNotMatch(chat(A), /听众 2 离开了/); assert.match(chat(B), /这首好听/, '重连后还在'); await A.act('diag'); assert.ok(!A.copied.includes('好听'));
 };
 tests['没有系统密钥库的设备也能用，口令只记在内存里'] = async () => {
   const clock = new Clock(), server = new Server(clock), relay = new Relay(clock), A = new App(clock, server, null, 'netease', { relay, lacks: ['storage.secure'] }); A.restart(); A.answers = [ADDR, KEY]; assert.match((await A.act('server')).toast, /只记到关掉应用/);

@@ -144,9 +144,8 @@ tests['登录失效、网易云拒绝：写明原因；房间接口一直不认�
   server.bad = (op) => (op === 'status/get' ? { code: 200, data: {} } : { code: 404, message: '房间不存在' }); await clock.run(12_000); assert.equal(server.room !== null, true); await clock.run(20_000);
   assert.match(A.text(), /房间已经结束/); assert.ok(A.now.playing);
 };
-tests['旧版本体没有状态灯：页面照样写明'] = async () => {
-  const clock = new Clock(), server = new Server(clock), A = new App(clock, server, 'tokA'); A.old = true; A.restart(); A.play([500]); await clock.run(1000); await A.act('create'); await clock.run(1000);
-  assert.match(A.text(), /● 在线/); assert.equal(A.lamp, ''); server.down = true; await clock.run(15_000); assert.match(A.text(), /● 掉线/);
+tests['本体太旧：装的时候就说要更新'] = async () => {
+  const clock = new Clock(), server = new Server(clock); assert.throws(() => new App(clock, server, 'tokA', 'netease', { old: true }), /需要更新 NEKOPLAY/);
 };
 tests['重开应用：回到上次的房间'] = async () => {
   const { clock, server, A, B } = await setup('nested');

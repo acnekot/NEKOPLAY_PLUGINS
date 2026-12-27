@@ -3,10 +3,10 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.6.0
+// @version 0.7.0
 // @api 4
 // @minHost 0.8.0
-// @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
+// @requires bus, player.execute, player.snapshot@2, player.queues@4, player.matchTrack, events.on, settings.labs, net.session, messages.compose, nodes.page, nodes.queue, nodes.bubble, ui.float
 // @permissions storage, player.control, network
 // @labs true
 // @author NEKOPLAY
@@ -25,9 +25,12 @@
 // @details 装好后在「设置 → 尝鲜功能」打开，播放列表顶上就多一个「一起听」
 // @details 网易云房间需要「网易云音乐」1.10.0 或「网易云音乐 Beta」2.3.0 以上并登录（私信邀请要 1.11.0 或 2.4.0）；登录信息只留在那个插件里，这个插件拿不到。联网权限只用来连你填的（或邀请里的）中转服务
 
-if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
+if (!nk.host.has || !['bus', 'player.queues@4', 'player.matchTrack', 'nodes.page', 'ui.float'].every((f) => nk.host.has(f))) throw new Error('需要更新 NEKOPLAY 才能用这一版一起听');
 
-const VERSION = '0.6.0';
+// 两种房间各写一段，互不引用：「网易云房间」只管 room，「自建房间」只管 self。
+// 同时只会在一个房间里，共用一份播放队列；换房间、离开、画界面这些两边都要经过的放在「两种房间共用」和「界面」两段。
+
+const VERSION = '0.7.0';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -43,7 +46,7 @@ const DRIFT_HOST = 2500, DRIFT_CMD = 1500, DRIFT_IDLE = 3000, SEEK_GAP = 8000;
 let via = SOURCES[0];   // 现在通过哪个音源插件说话
 let room = null;        // 正在的网易云房间
 let busy = '';          // 正在做的事（开房、进房），按钮防连点
-let note = '';          // 房间结束、出错时留在首页的一句话
+const notes = { ncm: '', self: '' };   // 房间结束、出错时留在各自那一栏的一句话
 let timer = null, ticking = false, again = false;
 let log = [];           // 最近的接口返回（去掉昵称和房间号），排查问题时用户可以复制出来
 let shown = '';
@@ -187,7 +190,8 @@ async function readInvite(text) {
 const inviteUrl = () => 'https://st.music.163.com/listen-together/share/?songId=' + encodeURIComponent((room.last && room.last.id) || (room.cmd && room.cmd.songId) || '')
   + '&roomId=' + encodeURIComponent(room.roomId) + '&inviterId=' + encodeURIComponent(room.me);
 
-// ---------- 房间开始 / 结束 ----------
+// ==================== 网易云房间 ====================
+// ---------- 开始 / 结束 ----------
 const saveRoom = () => nk.store.set('room', room ? { via, role: room.role, roomId: room.roomId, inviterId: room.inviterId, me: room.me, seq: room.seq } : null);
 const friendOn = () => nk.store.get('friend') !== false;
 
@@ -202,41 +206,22 @@ function openRoom(role, roomId, inviterId, me, seq) {
     pullAt: 0, beatAt: 0, retryAt: 0, fails: 0, refused: 0, verify: false, warn: '',
     link: 'busy', why: '', okAt: 0, blocked: false,   // 状态灯：busy 连接中 / ok 在线 / bad 掉线，why 是掉线的原因
   };
-  note = ''; leftover = ''; saveRoom(); jot('进房 ' + role);
+  notes.ncm = ''; leftover = ''; saveRoom(); jot('进房 ' + role);
   nk.off('onPlayerChange', onChange); nk.on('onPlayerChange', onChange);
-  if (timer == null) timer = setInterval(tick, 1000);
+  beatOn();
 }
 /** [keep]：正在听房间时别停，列表留着接着放，等用户自己切回去 */
 function closeRoom(why, keep) {
   const s = lite();
   leftover = keep && s.active && (s.playing || s.loading) ? room.role : '';
   room = null; saveRoom(); jot('离开房间 ' + (why || ''));
-  note = why ? why + (leftover ? '，这份列表接着放' : '') : '';
-  if (leftover) { run({ op: 'openQueue', locked: false }).catch(() => {}); if (LIGHT) run({ op: 'queueStatus' }).catch(() => {}); }
+  notes.ncm = why ? why + (leftover ? '，这份列表接着放' : '') : '';
+  if (leftover) { run({ op: 'openQueue', locked: false }).catch(() => {}); run({ op: 'queueStatus' }).catch(() => {}); }
   else { run({ op: 'closeQueue' }).catch(() => {}); nk.off('onPlayerChange', onChange); }   // 正在听房间的话，宿主会换回用户自己的列表
-  if (timer != null) { clearInterval(timer); timer = null; }
+  beatOff();
   repaint();
 }
 const ended = () => closeRoom('房间已经结束', true);
-/** 房间关了以后留着的那份：用户切回自己的列表就收掉 */
-function tidy() {
-  if (room || self || !leftover || lite().active) return;
-  leftover = ''; note = ''; nk.off('onPlayerChange', onChange); run({ op: 'closeQueue' }).catch(() => {}); repaint();
-}
-async function goMine() {
-  const from = leftover;   // 'host'、'guest' 或者 'self'
-  // 房主的那份是照着自己的列表开的：直接关，这首在自己的列表里就接着放
-  if (from !== 'host') await run({ op: 'leaveQueue', play: true });
-  if (from) { leftover = ''; note = ''; nk.off('onPlayerChange', onChange); await run({ op: 'closeQueue' }); }
-  return {};
-}
-function onChange() { if (self) return void setTimeout(pulse, 60); if (!room) return tidy(); again = true; setTimeout(tick, 200); }
-
-async function guard(what, fn) {
-  if (busy) return { toast: '正在' + busy + '，稍等一下' };
-  busy = what; nk.ui.refresh();
-  try { return (await fn()) || {}; } catch (e) { jot(what + '没成功 ' + (e.message || e)); return { toast: what + '没成功：' + plain(e) }; } finally { busy = ''; nk.ui.refresh(); }
-}
 /** 挑一个登录着的音源插件，返回登录的账号 */
 async function whoami(prefer) {
   const all = peers(); if (!all.length) throw new Error(NEED);
@@ -251,6 +236,8 @@ async function whoami(prefer) {
 async function create() {
   const me = await whoami();
   if (!songKey(heard().track)) throw new Error('先放一首网易云的歌');
+  if (!(await askLeave('开一个新的'))) return {};
+  await leaveAny();
   const cur = readRoom(await call('status'));
   if (cur.inRoom && cur.roomId) {
     if (!(await nk.ui.confirm('你已经在一个房间里', '要结束那个房间，再开一个新的吗？', { ok: '结束并新开' }))) return {};
@@ -263,25 +250,15 @@ async function create() {
   room.users = r.users || [];
   await run({ op: 'openQueue', from: 'current' });   // 照着现在的列表开，声音不断
   await tick();
-  return { toast: '房间开好了，把邀请发给朋友' };
+  return { toast: '房间开好了，把邀请发给朋友', open: ROOM };
 }
-async function join(text) {
-  const mine = selfInvite(text); if (mine) return joinSelf(mine);
-  if (self) {
-    if (!(await nk.ui.confirm('你已经在一个房间里', '要退出现在的房间，换到这个房间吗？', { ok: '换过去' }))) return {};
-    await leaveSelf();
-  }
-  // 从私信里点进来时可能已经在别的房间
-  if (room) {
-    const to = await readInvite(text);
-    if (room && to.inviterId === room.me) return { toast: '这是你自己的邀请，要让朋友来打开' };
-    if (room && to.roomId === room.roomId) return { toast: '已经在这个房间里了' };
-    if (room && !(await nk.ui.confirm('你已经在一个房间里', room.role === 'host' ? '要结束现在的房间，进朋友的房间吗？' : '要退出现在的房间，换到这个房间吗？', { ok: '换过去' }))) return {};
-    if (room) await leave();
-  }
-  const me = await whoami();
-  const inv = await readInvite(text);
+/** 粘贴的是网易云的邀请 */
+async function joinNcm(text) {
+  const me = await whoami(room ? via : ''), inv = await readInvite(text);
   if (inv.inviterId === me.uid) throw new Error('这是你自己的邀请，要让朋友来打开');
+  if (room && inv.roomId === room.roomId) return { toast: '已经在这个房间里了' };
+  if (!(await askLeave('换到这个房间'))) return {};
+  await leaveAny();
   try { await call('accept', inv); } catch (e) {
     // 没登录、风控、网络的错照原话说；别的多半是房间没了
     if (!e.api || [301, -460, -462].includes(e.api) || e.api >= 500) throw e;
@@ -290,19 +267,14 @@ async function join(text) {
   openRoom('guest', inv.roomId, inv.inviterId, me.uid);
   await run({ op: 'openQueue', locked: true });
   await tick();
-  return { toast: '已经进房' };
+  return { toast: '已经进房', open: ROOM };
 }
 /** 私信邀请：好友名单、确认和发送都在宿主的弹窗里，这里只给出要发的文字；用户挑好人点了发送才会发 */
 let inviting = false;
 async function invite() {
-  if (!(room || self) || inviting) return {};
+  if (!room || inviting) return {};
   inviting = true;
   try {
-    if (self) {
-      const r = await nk.messages.compose({ source: peers()[0], title: '私信邀请', text: '来和我一起听歌，在 NEKOPLAY 的「一起听」里粘贴这个链接就能进房：' + selfUrl() });
-      if (r.ok) return { toast: '邀请已经发给' + (r.name ? ' ' + r.name : '对方') };
-      return r.reason === 'cancelled' ? {} : { toast: r.message || '邀请没有发出去' };
-    }
     const now = room;
     // 官方邀请要带房间类型：开房时给过就用那个，重开应用后没有就再问一次，问不到就不带
     if (now.ltType === undefined) { try { const s = readRoom(await call('status')); if (s.roomId === now.roomId) now.ltType = s.ltType; } catch (e) { /* 不影响邀请 */ } }
@@ -330,7 +302,7 @@ async function resume() {
   if (s.users) room.users = s.users;
   if (old.role === 'guest') await run({ op: 'openQueue', locked: true }); else await reopen(room);
   await tick();
-  return { toast: '已经回到房间' };
+  return { toast: '已经回到房间', open: ROOM };
 }
 
 /** 房主重开应用：列表和进度照房间里现在的接上；读不到就照着本机正在放的列表 */
@@ -346,7 +318,6 @@ async function reopen(r) {
 // ---------- 主循环 ----------
 /** 每秒一次，播放状态一变也来一次；同时只跑一个，跑的时候又变了就紧接着再跑一次 */
 async function tick() {
-  if (self) return pulse();
   if (!room) return;
   if (ticking) { again = true; return; }
   ticking = true;
@@ -595,21 +566,18 @@ function guestWatch(r) {
 }
 function rejoin(r) { r.held = ''; r.want = null; r.key = ''; r.fail = ''; r.pullAt = 0; if (r.role === 'guest' && r.list && !r.list.split(',').includes(songKey(lite().track))) r.list = ''; again = true; }
 
-// ---------- 自建房间 ----------
+// ==================== 自建房间 ====================
 // 不经过网易云：房间的列表和进度放在自己部署的中转服务上（relay/ 目录），每台设备用自己装的音源放同一首歌。
 // 发出去的只有歌名、歌手、专辑、时长、封面和音源里的编号，没有登录信息、播放地址、本机路径
 let self = null;        // 正在的自建房间
-const SELF = nk.host.has('player.matchTrack') && nk.host.has('player.queues@3') && nk.host.has('player.snapshot@2') && nk.host.has('net.session');
 /** 口令和房间令牌放系统密钥库；没有密钥库的设备（有的 Linux）只记在内存里，关掉应用要重填 */
 const SAFE = nk.host.has('storage.secure'), short = {};
 const vault = SAFE ? nk.secureStorage : { get: async (k) => short[k] || null, set: async (k, v) => { short[k] = v; }, remove: async (k) => { delete short[k]; } };
 const PING = 25000, SILENT = 60000, TIME_EVERY = 300000, GIVE_UP = 45000, AGAIN = 15000;
 /** 进度差多少才拉回来：刚开始放的那几秒、平时；两次之间最少隔多久 */
 const TOL_FRESH = 400, TOL = 800, FIX_GAP = 8000;
-const SELF_MODES = { order: '顺序播放', one: '单曲循环', all: '列表循环', shuffle: '随机播放' };
+const MODES = { order: '顺序播放', one: '单曲循环', all: '列表循环', shuffle: '随机播放' };
 const ROLES = { owner: '房主', admin: '管理员', member: '' }, VOTES = { next: '切歌', pause: '暂停', play: '继续放' };
-/** 页面上最多显示几条聊天 */
-const CHAT_SHOWN = 6;
 
 /** 房间现在放到哪：和 relay/timeline.js 是同一套算法，relay 的测试会拿两份对着算 */
 function locate(list, mode, cur, now, gap) {
@@ -687,7 +655,7 @@ function lookup(S, x) {
     else f.why = r && r.level === 'maybe' ? '只找到别的版本' : (r && r.message ? r.message + '，别的音源里也没找到' : '装着的音源里都没有');
   }, (e) => { f.why = String((e && e.message) || e); }).then(() => {
     clearTimeout(t); f.busy = false; f.at = Date.now(); if (self !== S) return;
-    jot('找歌 ' + title(x) + ' ' + (f.track ? f.level + ' ' + (f.via || '本地') : '没找到 ' + f.why));
+    S.marks++; jot('找歌 ' + title(x) + ' ' + (f.track ? f.level + ' ' + (f.via || '本地') : '没找到 ' + f.why));
     if (f.track) S.dirty = true; pulse();
   });
   return f;
@@ -696,7 +664,7 @@ function lookup(S, x) {
 /** 找到了却放不出来（多半是网络）：过一会儿重新找，最多两次 */
 function broken(S, x, why) {
   const old = S.found.get(itemKey(x)), n = ((old && old.n) || 0) + 1;
-  S.found.set(itemKey(x), { why, at: Date.now(), n, again: n < 3 }); jot(why + ' ' + title(x)); setTimeout(pulse, AGAIN + 50);
+  S.found.set(itemKey(x), { why, at: Date.now(), n, again: n < 3 }); S.marks++; jot(why + ' ' + title(x)); setTimeout(pulse, AGAIN + 50);
 }
 
 // ---------- 连接 ----------
@@ -713,20 +681,21 @@ function openSelf(o) {
     index: -1, at: '', run: false, seen: null, quiet: 0,  // 上次带到哪首、在不在出声、上次看到的进度
     hold: '', jump: null, pend: null, away: false,        // 本机自己停下的原因、用户刚切的歌、等回音的操作
     fixAt: 0, fixes: 0, startAt: 0, loadMs: 800, lag: 0, timer: null, shownMode: 'loop_all',
+    marks: 0, draft: '', drafts: 0,                       // 找歌的结果变过几次；没发出去的那句话
   };
-  note = ''; leftover = ''; saveSelf(); jot('进自建房间');
+  notes.self = ''; leftover = ''; saveSelf(); jot('进自建房间');
   nk.off('onPlayerChange', onChange); nk.on('onPlayerChange', onChange);
-  if (timer == null) timer = setInterval(tick, 1000);
+  beatOn();
   connect(self);
 }
 function closeSelf(why, keep) {
   const S = self, s = lite(); if (!S) return;
   leftover = keep && s.active && (s.playing || s.loading) ? 'self' : '';
   self = null; saveSelf(); jot('离开自建房间 ' + (why || '')); hangup(S); clearTimeout(S.timer);
-  note = why ? why + (leftover ? '，这份列表接着放' : '') : '';
+  notes.self = why ? why + (leftover ? '，这份列表接着放' : '') : '';
   if (leftover) { run({ op: 'openQueue', locked: false }).catch(() => {}); run({ op: 'queueStatus' }).catch(() => {}); }   // 变回普通队列：放完自己进下一首
   else { run({ op: 'closeQueue' }).catch(() => {}); nk.off('onPlayerChange', onChange); }
-  if (timer != null) { clearInterval(timer); timer = null; }
+  beatOff();
   repaint();
 }
 function hangup(S) { const w = S.ws; S.ws = null; if (w) try { w.close(); } catch (e) { /* 已经断了 */ } }
@@ -788,6 +757,7 @@ function hear(S, m) {
     }
     case 'no': {
       if (S.pend && m.re === S.pend.id) { S.pend = null; S.dirty = true; S.at = ''; }
+      if (S.saying && m.re === S.saying.id) unsaid(S, S.saying.words);
       jot('没做成 ' + m.why); if (m.message && !['stale', 'conflict'].includes(m.why)) nk.ui.toast(m.message); break;
     }
     default: return;
@@ -820,6 +790,8 @@ function tell(S, op, args, more) {
 
 /** 不影响播放的操作：发出去就行，不用等回音再接着跟 */
 const post = (S, op, args) => S.link === 'ok' && !!S.ws && S.ws.send(Object.assign({ t: 'do', id: ++opSeq, op }, args));
+/** 话没发出去：放回输入框 */
+function unsaid(S, words) { S.draft = words; S.drafts++; S.saying = null; }
 async function setAdmins() {
   const S = self; if (!S) return {};
   const l = S.members.filter((m) => m.role !== 'owner'); if (!l.length) return { toast: '房间里还没有别人' };
@@ -845,26 +817,27 @@ async function pair(base) { if (!(await nk.net.pair(base.replace(/^http/, 'ws'))
 async function createSelf() {
   const base = nk.store.get('server'); if (!base) throw new Error('还没填中转服务的地址');
   const key = await vault.get('roomKey'); if (!key) throw new Error('还没填开房口令');
+  if (!(await askLeave('开一个新的'))) return {};
   await pair(base);
   const r = await relay(base, '/v1/rooms', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, json: {} });
+  await leaveAny();
   const now = heard();
   // 照着现在的列表开，声音不断
   await run({ op: 'openQueue', from: now.track ? 'current' : undefined, apart: true, advance: 'plugin' });
   if (now.mode === 'shuffle' || now.mode === 'heartbeat') await run({ op: 'mode', mode: 'loop_all' });
   openSelf({ base, code: r.code, token: r.token, seeds: now.track ? full() : null });
   self.shownMode = lite().mode;
-  return { toast: '房间开好了，把邀请发给朋友' };
+  return { toast: '房间开好了，把邀请发给朋友', open: ROOM };
 }
 async function joinSelf(inv) {
-  if (!SELF) throw new Error('需要更新 NEKOPLAY 才能进自建房间');
   if (self && self.code === inv.code) return { toast: '已经在这个房间里了' };
-  if ((room || self) && !(await nk.ui.confirm('你已经在一个房间里', '要退出现在的房间，换到这个房间吗？', { ok: '换过去' }))) return {};
+  if (!(await askLeave('换到这个房间'))) return {};
   await pair(inv.base);
   await relay(inv.base, '/v1/rooms/' + inv.code);   // 房间没了、额度用完，先说清楚再动列表
-  if (room) await leave(); if (self) closeSelf('');
+  await leaveAny();
   await run({ op: 'openQueue', apart: true, advance: 'plugin' });
   openSelf(inv);
-  return { toast: '已经进房' };
+  return { toast: '已经进房', open: ROOM };
 }
 async function resumeSelf() {
   const old = nk.store.get('self'); if (!old) return {};
@@ -872,7 +845,7 @@ async function resumeSelf() {
   try { await pair(old.base); await relay(old.base, '/v1/rooms/' + old.code); } catch (e) { if (e.why === 'missing') { nk.store.set('self', null); return { toast: '上次的房间已经结束了' }; } throw e; }
   await run({ op: 'openQueue', apart: true, advance: 'plugin' });
   openSelf({ base: old.base, code: old.code, token });
-  return { toast: '已经回到房间' };
+  return { toast: '已经回到房间', open: ROOM };
 }
 async function leaveSelf() {
   const S = self; if (!S) return {};
@@ -886,7 +859,7 @@ async function leaveSelf() {
 /** 太长时取当前这首前后的一段 */
 function around(l, i) { if (l.length <= LIST_MAX) return { from: 0, l }; const from = Math.min(Math.max(0, i - LIST_BEFORE), l.length - LIST_MAX); return { from, l: l.slice(from, from + LIST_MAX) }; }
 /** 本机已经能放的歌，不用再找 */
-function own(S, t) { const x = toItem(t); if (!S.found.has(itemKey(x))) S.found.set(itemKey(x), { track: t, level: 'same', via: '', mine: true }); return x; }
+function own(S, t) { const x = toItem(t); if (!S.found.has(itemKey(x))) S.found.set(itemKey(x), { track: t, level: 'same', via: '', mine: true }); S.marks++; return x; }
 /** 开房的人把自己正在放的列表交上去，再说放到哪 */
 function seed(S, s) {
   const w = around(s.queue, s.index), items = w.l.map((t) => own(S, t)), n = s.index - w.from;
@@ -1105,34 +1078,164 @@ async function wakeSelf(S, e) {
   await pulse();
 }
 
-// ---------- 播放列表里的那一块 ----------
-function view() {
-  if (self) return selfView();
-  if (!room) return { state: 'idle', note, busy, leftover, old: !!nk.store.get('room'), oldSelf: SELF && !!nk.store.get('self'), server: nk.store.get('server') || '' };
-  const r = room, away = !lite().active;
-  const state = r.role === 'host' ? '房间开着' : away ? '房间挂着' : r.held ? '暂时没在跟' : r.fail ? '等下一首' : '正在跟着听';
-  return { state, link: r.link, why: r.why, role: r.role, users: r.users, warn: r.warn, fail: r.fail, held: r.held, lost: r.lost || 0, away, busy };
+// ==================== 两种房间共用 ====================
+const HOME = 'plugin:listen_together', ROOM = HOME + '/room';
+/** 每秒检查一次，播放状态一变也来一次 */
+const beatAll = () => (self ? pulse() : tick());
+function beatOn() { if (timer == null) timer = setInterval(beatAll, 1000); }
+function beatOff() { if (timer != null) { clearInterval(timer); timer = null; } }
+function onChange() { if (self) return void setTimeout(pulse, 60); if (!room) return tidy(); again = true; setTimeout(tick, 200); }
+/** 房间关了以后留着的那份：用户切回自己的列表就收掉 */
+function tidy() {
+  if (room || self || !leftover || lite().active) return;
+  forget(); run({ op: 'closeQueue' }).catch(() => {}); repaint();
 }
-/** 内容真的变了才重画，不跟着每秒的检查闪 */
-function repaint() { signal(); const v = JSON.stringify(view()); if (v !== shown) { shown = v; nk.ui.refresh(); } }
+function forget() { leftover = ''; notes.ncm = notes.self = ''; nk.off('onPlayerChange', onChange); }
+/** 回到自己的列表；房间照样挂着 */
+async function goMine() {
+  const from = leftover;   // 'host'、'guest' 或者 'self'
+  // 房主的那份是照着自己的列表开的：直接关，这首在自己的列表里就接着放
+  if (from !== 'host') await run({ op: 'leaveQueue', play: true });
+  if (from) { forget(); await run({ op: 'closeQueue' }); }
+  return {};
+}
+async function guard(what, fn) {
+  if (busy) return { toast: '正在' + busy + '，稍等一下' };
+  busy = what; nk.ui.refresh();
+  try { return (await fn()) || {}; } catch (e) { jot(what + '没成功 ' + (e.message || e)); return { toast: what + '没成功：' + plain(e) }; } finally { busy = ''; nk.ui.refresh(); }
+}
 
+const owner = () => (room ? room.role === 'host' : !!self && self.role === 'owner');
+/** 已经在房间里时先问一句；不在就直接过 */
+async function askLeave(what) {
+  if (!room && !self) return true;
+  return !!(await nk.ui.confirm('你已经在一个房间里', '要' + (owner() ? '结束' : '退出') + '现在的房间，' + what + '吗？', { ok: owner() ? '结束并换过去' : '换过去' }));
+}
+async function leaveAny() { if (self) await leaveSelf(); if (self) closeSelf(''); if (room) await leave(); return {}; }
+/** 粘贴的邀请自己认是哪一种 */
+async function join(text) {
+  const mine = selfInvite(text);
+  if (mine) return joinSelf(mine);
+  if (!peers().length) throw new Error(/163cn\.tv|music\.163\.com/i.test(String(text)) ? '这是网易云的邀请，' + NEED : '这段文字里没有认出一起听的邀请');
+  return joinNcm(text);
+}
+
+// ==================== 界面 ====================
+// 首页（route 空的）：自建房间、网易云房间两栏；房间页（route 'room'，后面可以带标签名）：头部钉住，下面是聊天、歌单、成员、更多。
+const text = (t, o) => Object.assign({ type: 'text', text: t, size: 14 }, o);
+const button = (t, action, primary, payload) => ({ type: 'button', text: t, action, primary: !!primary, payload });
+const row = (...children) => ({ type: 'row', gap: 8, children });
+/** 一句说明，右边带一个按钮 */
+const tip = (t, tone, ...act) => ({ type: 'row', wrap: false, gap: 10, children: [Object.assign(text(t, { tone, size: 13, lines: 3 }), { grow: true }), ...act] });
 /** 状态灯：绿在线、黄连接中、红掉线，旁边都带字 */
 const LINKS = { ok: '在线', busy: '连接中', bad: '掉线' };
-const LIGHT = nk.host.has('player.queues@2');
-/** 标签上也亮一个，在听自己的列表时也看得到；live 让宿主在后台时别断网 */
+const lamp = (tone, t) => ({ type: 'status', tone, text: t || LINKS[tone] });
+const TABS = { chat: '聊天', list: '歌单', people: '成员', more: '更多' };
+let tab = '', side = '';
+
+/** 现在这个房间的样子，两种房间说同一种话：界面只认这个 */
+function view() {
+  const s = room || self ? lite() : null;
+  if (self) return selfView(s);
+  if (room) return ncmView(s);
+  return { idle: true, busy, leftover, notes: Object.assign({}, notes), oldNcm: !!nk.store.get('room'), oldSelf: !!nk.store.get('self'), server: nk.store.get('server') || '', side, peers: peers().length, log: !!(log.length || trail.length) };
+}
+const songOf = (t) => (t ? { title: t.title, artist: t.artist || '', cover: t.cover || '' } : null);
+function ncmView(s) {
+  const r = room, host = r.role === 'host', away = !s.active, boss = r.users.find((u) => u.uid === (host ? r.me : r.inviterId));
+  return {
+    kind: 'ncm', name: host ? '我的房间' : (boss && boss.name ? boss.name + ' 的房间' : '朋友的房间'), song: songOf(s.track), link: r.link, why: r.why, owner: host, away, busy, tab, side,
+    state: host ? '房间开着' : away ? '房间挂着' : r.held ? '暂时没在跟' : r.fail ? '等下一首' : '正在跟着听',
+    n: Math.max(1, r.users.length), people: r.users.map((u) => ({ id: u.uid, name: u.name || '听众', cover: u.avatar || '', me: u.uid === r.me, badge: u.uid === (host ? r.me : r.inviterId) ? '房主' : '' })),
+    tips: [r.warn && { t: r.warn, bad: true }, r.fail && { t: r.fail, bad: true }, r.held && { t: r.held === 'pause' ? '你按了暂停' : '你在放别的', follow: true }, r.lost && { t: '有 ' + r.lost + ' 首查不到，已经跳过' }].filter(Boolean),
+  };
+}
+const badge = (m) => (m.role === 'owner' || m.role === 'admin' ? ROLES[m.role] : m.acting ? '临时管理' : '');
+function selfView(s) {
+  const S = self, me = meIn(S), w = S.now, chief = S.members.find((m) => m.role === 'owner'), vote = voteOf(S), from = vote && S.members.find((m) => m.id === vote.by[0]);
+  const last = S.chat.length ? S.chat[S.chat.length - 1].id : 0;
+  return {
+    kind: 'self', name: S.role === 'owner' ? '我的房间' : chief ? chief.name + ' 的房间' : '一起听的房间', song: songOf(w), link: S.link, why: S.why, owner: S.role === 'owner', away: S.away, busy, tab, side,
+    state: S.away ? '房间挂着' : S.hold ? '你停在这里' : !S.me ? '正在进房' : !S.list.length ? '等人加歌' : S.done ? '放完了' : S.fail ? '等下一首' : '正在一起听',
+    n: Math.max(1, S.members.length), people: S.members.map((m) => ({ id: m.id, name: m.name, me: m.id === S.me, badge: badge(m) })),
+    tips: S.away ? [] : [S.finding && { t: '正在找' + S.finding, wait: true }, S.fail && { t: S.fail + '，等下一首', bad: true, again: true },
+      S.hold && { t: S.hold === 'offline' ? '没连上，连上后会接着跟' : '只停了你自己，房间里继续放', follow: true }, me.acting && { t: '管理的人不在，现在由你管理' }].filter(Boolean),
+    vote: vote && VOTES[vote.what] ? { what: vote.what, by: vote.by.length, need: vote.need, from: from && from.id !== S.me ? from.name : '', voted: vote.by.includes(S.me) } : null,
+    boss: manages(S), can: S.can, perm: (S.state && S.state.perm) || 'all', mode: S.state ? S.state.mode : '', playing: !!(S.state && S.state.cur && S.state.cur.playing), size: S.list.length,
+    last, fresh: S.chat.filter((m) => !m.sys && m.who !== S.me && m.id > (S.readTo || 0)).length, draft: S.drafts, marks: S.marks, rev: S.state ? S.state.lrev : 0, index: s.index,
+  };
+}
+/** 内容真的变了才重画，不跟着每秒的检查闪 */
+let floating = '';
+function repaint() { signal(); const v = view(), j = JSON.stringify(v); float(v); if (j !== shown) { shown = j; nk.ui.refresh(); } }
+/** 播放列表的标签上也亮一个灯，在听自己的列表时也看得到；live 让宿主在后台时别断网 */
 function signal() {
-  const r = room || self; if (!r || !LIGHT || r.told === r.link) return;
+  const r = room || self; if (!r || r.told === r.link) return;
   const link = r.link; r.told = link;
   run({ op: 'queueStatus', tone: link, text: LINKS[link], live: true }).then((x) => { if (!x.ok) r.told = ''; }, () => { r.told = ''; });
 }
-const lamp = (tone, t) => (nk.host.has('nodes.status') ? { type: 'status', tone, text: t } : text('● ' + t, { size: 13, weight: 700, tone: tone === 'bad' ? 'bad' : tone === 'ok' ? 'primary' : 'sub' }));
+/** 悬浮窗：离开房间页以后还看得到状态、几个人、在放什么，点了回来 */
+function float(v) {
+  const f = v.idle ? null : { title: v.song ? v.song.title : v.name, cover: v.song ? v.song.cover : '', tone: v.link, status: LINKS[v.link], sub: v.n + ' 人', open: ROOM }, j = JSON.stringify(f);
+  if (j !== floating) { floating = j; nk.ui.float(f); }
+}
 
-const text = (t, o) => Object.assign({ type: 'text', text: t, size: 14 }, o);
-const button = (t, action, primary) => ({ type: 'button', text: t, action, primary: !!primary });
+// ---------- 首页 ----------
+function home(v) {
+  const now = v.idle ? null : v, at = side || (now ? now.kind : v.oldNcm && !v.oldSelf ? 'ncm' : 'self'), kids = [];
+  kids.push({ type: 'column', gap: 4, children: [{ type: 'tag', text: 'TOGETHER' }, text('一起听', { size: 30, weight: 800 })] });
+  kids.push({ type: 'select', options: [{ value: 'self', label: '自建房间' }, { value: 'ncm', label: '网易云房间' }], value: at, action: 'side' }, { type: 'divider' });
+  if (busy) kids.push(lamp('busy', '正在' + busy + '…'));
+  if (now && now.kind === at) {
+    kids.push({ type: 'item', key: 'now', cover: (now.song && now.song.cover) || '', icon: 'queue', title: now.name, sub: now.n + ' 人 · ' + (now.song ? '正在放 ' + now.song.title : now.state), tone: now.link, trailing: LINKS[now.link], action: 'open' });
+  } else if (now) kids.push(tip('你在' + (at === 'self' ? '网易云房间' : '自建房间') + '里，在这边开房或进房会先离开那边', 'sub'));
+  if (v.idle && v.notes[at]) kids.push(tip(v.notes[at], 'primary', ...(leftover && (leftover === 'self') === (at === 'self') ? [button('听自己的列表', 'mine')] : [])));
+  return kids.concat(at === 'self' ? homeSelf(now) : homeNcm(now));
+}
+function homeSelf(now) {
+  const server = nk.store.get('server') || '', old = !now && !!nk.store.get('self'), here = now && now.kind === 'self', kids = [];
+  if (old) kids.push(row(button('回到上次的房间', 'resume', true, { kind: 'self' }), button('不用了', 'forget', false, { kind: 'self' })));
+  if (!here && server) kids.push(row(button('开房间', 'createSelf', !old)));
+  if (!here) kids.push(JOIN);
+  kids.push({ type: 'item', icon: 'cloud', title: '中转服务', sub: server ? server.replace(/^https?:\/\//, '') : '还没填地址和口令，填好才能开房间；只进朋友的房间不用填', action: 'server' });
+  return kids.concat(DIAG());
+}
+function homeNcm(now) {
+  if (!peers().length) return [text(NEED, { tone: 'sub' }), row(button('插件中心', 'plugins', true))];
+  const old = !now && !!nk.store.get('room'), here = now && now.kind === 'ncm', kids = [];
+  if (old) kids.push(row(button('回到上次的房间', 'resume', true, { kind: 'ncm' }), button('不用了', 'forget', false, { kind: 'ncm' })));
+  if (!here) kids.push(row(button('开房间', 'create', !old)), JOIN);
+  return kids.concat(DIAG());
+}
+const JOIN = { type: 'input', label: '进朋友的房间', hint: '粘贴邀请链接', submit: '进房', action: 'join' };
+const DIAG = () => (log.length || trail.length ? [row(button('复制排查信息', 'diag'))] : []);
 
-const row = (...children) => ({ type: 'row', gap: 8, children });
-
-const badge = (m) => (m.role === 'owner' || m.role === 'admin' ? '（' + ROLES[m.role] + '）' : m.acting ? '（临时管理）' : '');
+// ---------- 房间页 ----------
+const tabsOf = (v) => ['chat', 'list', 'people', 'more'].filter((k) => k !== 'chat' || (v.can && v.can.includes('chat')));
+function roomPage(v, want) {
+  const tabs = tabsOf(v), at = tabs.includes(want) ? want : tabs.includes(tab) ? tab : tabs[0];
+  if (at === 'chat' && self) { self.readTo = v.last; v.fresh = 0; }
+  const label = { chat: v.fresh ? ' ' + v.fresh : '', list: v.kind === 'self' ? ' ' + v.size : '', people: ' ' + v.n, more: '' };
+  const head = [{ type: 'row', wrap: false, gap: 12, children: [
+    { type: 'cover', url: (v.song && v.song.cover) || '', title: (v.song && v.song.title) || v.name, size: 44 },
+    { type: 'column', grow: true, gap: 3, children: [text(v.name, { size: 18, weight: 800, lines: 1 }), { type: 'row', wrap: false, gap: 8, children: [lamp(v.link), text(v.n + ' 人 · ' + v.state, { size: 13, tone: 'sub', lines: 1 })] }] },
+    ...(at === 'people' ? [] : [button('邀请', 'tab', true, { value: 'people' })]),
+  ] }];
+  if (busy) head.push(lamp('busy', '正在' + busy + '…'));
+  if (v.link === 'bad') head.push(tip(v.why + '。歌照常放，连上后自动对齐', 'bad'));
+  if (v.away) head.push(tip('你在听自己的列表，房间里继续放', 'sub', button('接着听房间', 'back', true)));
+  for (const x of v.tips) head.push(x.wait ? lamp('busy', x.t) : tip(x.t, x.bad ? 'bad' : 'sub', ...(x.follow && !v.away ? [button('接着跟', 'follow', true)] : []), ...(x.again ? [button('再找一次', 'again')] : [])));
+  if (v.vote) head.push(tip('投票' + VOTES[v.vote.what] + '：' + v.vote.by + '/' + v.vote.need + (v.vote.from ? '，' + v.vote.from + ' 发起' : ''), 'primary', ...(v.vote.voted ? [] : [button('同意' + VOTES[v.vote.what], 'vote', true, { what: v.vote.what })])));
+  head.push({ type: 'select', options: tabs.map((k) => ({ value: k, label: TABS[k] + label[k] })), value: at, action: 'tab' });
+  const body = { chat: chatTab, list: listTab, people: peopleTab, more: moreTab }[at](v);
+  return Object.assign({ type: 'page', key: at, header: { type: 'column', gap: 10, children: head } }, body);
+}
+/** 聊天：只有自建房间有 */
+function chatTab() {
+  const lines = chatLines(self);
+  return { stick: 'end', gap: 10, children: lines.length ? lines : [{ type: 'bubble', key: 'none', system: true, text: '还没有人说话' }], footer: { type: 'input', hint: '说点什么', max: 200, value: self.draft, rev: self.drafts, action: 'say' } };
+}
+const clock = (at) => { const d = new Date(at); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
 /** 系统消息怎么说 */
 function sysText(m) {
   const n = m.name || '有人';
@@ -1145,134 +1248,130 @@ function sysText(m) {
     default: return '';
   }
 }
-/** 最近几条；同一个人断了又马上连上的不显示 */
+/** 同一个人断了又马上连上的不显示；隔了五分钟以上写一行时间 */
 function chatLines(S) {
-  const out = [];
+  const l = [], out = [];
   for (const m of S.chat) {
-    const last = out[out.length - 1];
-    if (m.sys === 'join' && last && last.sys === 'left' && last.who === m.who && m.at - last.at < 60000) { out.pop(); continue; }
-    if (!m.sys || sysText(m)) out.push(m);
+    const last = l[l.length - 1];
+    if (m.sys === 'join' && last && last.sys === 'left' && last.who === m.who && m.at - last.at < 60000) { l.pop(); continue; }
+    if (!m.sys || sysText(m)) l.push(m);
   }
-  return out.slice(-CHAT_SHOWN).map((m) => (m.sys ? { sys: true, text: sysText(m) } : { text: (m.who === S.me ? '我' : m.name) + '：' + m.text }));
+  l.forEach((m, i) => {
+    if (i === 0 || m.at - l[i - 1].at > 300000) out.push({ type: 'bubble', key: 't' + m.id, system: true, text: clock(m.at - S.skew) });
+    out.push(m.sys ? { type: 'bubble', key: 'm' + m.id, system: true, text: sysText(m) } : { type: 'bubble', key: 'm' + m.id, name: m.name, mine: m.who === S.me, text: m.text });
+  });
+  return out;
 }
-function selfView() {
-  const S = self, me = S.members.find((m) => m.id === S.me), state = S.away ? '房间挂着' : S.hold ? '你停在这里' : !S.me ? '正在进房' : !S.list.length ? '等人加歌' : S.done ? '放完了' : S.fail ? '等下一首' : '正在一起听';
-  return { state, link: S.link, why: S.why, self: true, role: S.role, name: me ? me.name : '', others: S.members.filter((m) => m.id !== S.me).map((m) => m.name + badge(m)), mine: ROLES[meIn(S).role] || '', acting: !!meIn(S).acting, more: !!S.more, boss: manages(S), perm: S.state ? S.state.perm || '' : '', vote: voteOf(S), playing: !!(S.state && S.state.cur && S.state.cur.playing), chat: can(S, 'chat') ? { open: S.chatOpen, lines: S.chatOpen ? chatLines(S) : [], fresh: S.chatOpen ? 0 : S.chat.filter((m) => !m.sys && m.who !== S.me && m.id > (S.readTo || 0)).length } : null, now: S.now ? S.now.k : '', finding: S.finding || '', fail: S.away ? '' : S.fail || '', via: S.via || '',
-    hold: S.away ? '' : S.hold, away: S.away, mode: S.state ? S.state.mode : '', n: S.list.length, busy };
+/** 歌单：点歌、排序、移除都是宿主的那一套，行尾写着本机用哪个音源放 */
+function listTab(v) {
+  const kids = [], list = { type: 'queue', id: SLOT, source: true };
+  if (v.kind === 'self') {
+    const S = self, bad = {};
+    S.list.forEach((x) => { const f = S.found.get(itemKey(x)); if (!f || !f.track) bad[S.mirror.length ? idIn(S, x) : trackOf(S, x).id] = !f || f.busy ? '待匹配' : '放不了'; });
+    list.notes = bad;
+    if (v.boss && v.mode) kids.push({ type: 'select', key: 'mode', options: Object.keys(MODES).filter((k) => k !== 'shuffle' || can(S, 'shuffle')).map((k) => ({ value: k, label: MODES[k] })), value: v.mode, action: 'mode' });
+    if (!v.boss && can(S, 'vote')) kids.push(row(...['next', v.playing ? 'pause' : 'play'].filter((w) => !v.vote || v.vote.what !== w).map((w) => button('投票' + VOTES[w], 'vote', false, { what: w }))));
+    kids.push(row(button('把我的列表加进来', 'addMine')));
+    if (!v.size) kids.push(text('还没有歌，把你的列表加进来，或者在别处长按一首歌点「加入播放队列」', { tone: 'sub', size: 13 }));
+  }
+  return { children: kids.concat(list) };
 }
-function selfPage(v) {
-  const S = self, kids = [];
-  if (v.link === 'bad') kids.push(text(v.why, { tone: 'bad' }), text('歌照常放，连上后自动对齐', { tone: 'sub' }));
-  if (S.me) kids.push(text((v.others.length ? '和 ' + v.others.join('、') + ' 一起听' : '等朋友进来') + (v.acting ? '，管理的人不在，现在由你管理' : ''), { tone: 'sub' }));
-  if (v.away) kids.push(text('你在听自己的列表，房间里继续放', { tone: 'sub' }));
-  if (v.finding && !v.away) kids.push(lamp('busy', '正在找' + v.finding));
-  if (v.fail) kids.push(text(v.fail + '，等下一首', { tone: 'bad' }));
-  else if (v.via && !v.away && !v.finding) kids.push(text('这首用' + (v.via === '本地音乐' ? '本地音乐' : '「' + v.via + '」') + '放', { tone: 'sub' }));
-  if (v.hold) kids.push(text(v.hold === 'offline' ? '没连上，连上后会接着跟' : '只停了你自己，房间里继续放', { tone: 'sub' }));
-  if (v.vote && VOTES[v.vote.what]) {
-    const from = S.members.find((m) => m.id === v.vote.by[0]), voted = v.vote.by.includes(S.me);
-    kids.push(text('投票' + VOTES[v.vote.what] + '：' + v.vote.by.length + '/' + v.vote.need + (from && from.id !== S.me ? '，' + from.name + ' 发起' : ''), { tone: 'primary' }));
-    if (!voted) kids.push({ type: 'button', text: '同意' + VOTES[v.vote.what], action: 'vote', payload: { what: v.vote.what }, primary: true });
+const idIn = (S, x) => { const m = S.mirror.find((y) => y.k === x.k); return m ? m.id : trackOf(S, x).id; };
+function peopleTab(v) {
+  const kids = [row(button('复制邀请链接', 'copy', true), button('二维码', 'qr'), ...(v.kind === 'ncm' && v.owner ? [button('私信邀请', 'invite')] : []))];
+  v.people.forEach((p) => kids.push({ type: 'item', key: 'p' + p.id, cover: p.cover || '', icon: 'user', title: p.name + (p.me ? '（我）' : ''), trailing: p.badge }));
+  if (v.n < 2) kids.push(text('等朋友进来', { tone: 'sub' }));
+  if (v.kind === 'ncm' && v.owner) kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
+  if (v.kind === 'self' && v.owner && v.can.includes('roles')) {
+    kids.push({ type: 'select', label: '谁能控制', options: [{ value: 'all', label: '所有人' }, { value: 'role', label: '房主和管理员' }], value: v.perm, action: 'perm' });
+    if (v.n > 1) kids.push(row(button('设管理员', 'admins')));
   }
-  if (!v.boss && can(S, 'vote')) kids.push(row(...['next', v.playing ? 'pause' : 'play'].filter((w) => !v.vote || v.vote.what !== w).map((w) => ({ type: 'button', text: '投票' + VOTES[w], action: 'vote', payload: { what: w } }))));
-  kids.push(row(...(nk.host.has('messages.compose') && peers().length ? [button('私信邀请', 'invite')] : []), button('复制邀请链接', 'copy', true), button('二维码', 'qr')));
-  if (v.fail || v.hold) kids.push(row(...(v.hold ? [button('接着跟', 'follow', true)] : []), ...(v.fail ? [button('再找一次', 'again')] : [])));
-  if (v.mode && v.boss) kids.push({ type: 'select', label: '播放模式', options: Object.keys(SELF_MODES).filter((k) => k !== 'shuffle' || can(S, 'shuffle')).map((k) => ({ value: k, label: SELF_MODES[k] })), value: v.mode, action: 'mode' });
-  // 平时用不到的收起来，免得把歌单挤下去
-  kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), ...(v.chat ? [button(v.chat.open ? '收起聊天' : '聊天' + (v.chat.fresh ? '（' + v.chat.fresh + ' 条新的）' : ''), 'chat')] : []), button(v.more ? '收起' : '更多', 'more')));
-  if (v.chat && v.chat.open) kids.push(...(v.chat.lines.length ? v.chat.lines.map((l) => text(l.text, l.sys ? { tone: 'sub', size: 13 } : {})) : [text('还没有人说话', { tone: 'sub' })]), { type: 'input', hint: '说点什么', submit: '发送', action: 'say' });
-  if (v.more) {
-    if (v.role === 'owner' && can(S, 'roles')) kids.push({ type: 'select', label: '谁能控制', options: [{ value: 'all', label: '所有人' }, { value: 'role', label: '房主和管理员' }], value: v.perm || 'all', action: 'perm' });
-    kids.push(row(button('把我的列表加进来', 'addMine'), { type: 'button', text: '改名字', action: 'nick', input: { title: '在房间里叫什么', hint: v.name } }, ...(v.role === 'owner' && can(S, 'roles') && v.others.length ? [button('设管理员', 'admins')] : [])));
-    kids.push(row(button(v.role === 'owner' ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
-  }
-  return kids;
+  return { children: kids };
 }
-
-function page() {
-  const v = view(), kids = [];
-  if (v.state !== 'idle') kids.push({ type: 'row', wrap: false, gap: 12, children: [text(v.state, { size: 20, weight: 800 }), lamp(v.link, LINKS[v.link])] });
-  if (v.busy) kids.push(room || self ? text('正在' + v.busy + '…', { tone: 'sub' }) : lamp('busy', '正在' + v.busy + '…'));
-  if (self) return kids.concat(selfPage(v));
-  if (!room) {
-    if (v.note) kids.push(text(v.note, { tone: 'primary' }));
-    if (v.leftover) kids.push(row(button('听自己的列表', 'mine')));
-    const ncm = peers().length > 0, old = v.old || v.oldSelf;
-    if (!ncm && !SELF) return kids.concat(text(NEED, { tone: 'bad' }), button('插件中心', 'plugins'));
-    if (old) kids.push(row(button('回到上次的房间', 'resume', true), button('不用了', 'forget')));
-    kids.push(row(...(ncm ? [button(SELF ? '开网易云房间' : '开房间', 'create', !old)] : []), ...(SELF && v.server ? [button('开自建房间', 'createSelf', !old)] : [])));
-    kids.push({ type: 'input', label: '进朋友的房间', hint: '粘贴邀请链接', submit: '进房', action: 'join' });
-    if (!ncm) kids.push(text('网易云房间：' + NEED, { tone: 'sub' }));
-    if (SELF) kids.push(text(v.server ? '自建房间用 ' + v.server.replace(/^https?:\/\//, '') : '自建房间：还没填中转服务的地址', { tone: 'sub' }), button(v.server ? '改地址和口令' : '填地址和口令', 'server'));
-    if (log.length || trail.length) kids.push(button('复制排查信息', 'diag'));
-    return kids;
-  }
-  if (v.link === 'bad') kids.push(text(v.why, { tone: 'bad' }), text('歌照常放，连上后自动对齐', { tone: 'sub' }));
-  const others = v.users.filter((u) => u.uid !== room.me).map((u) => u.name || '听众');
-  kids.push(text(others.length ? '和 ' + others.join('、') + ' 一起听' : '等朋友进来', { tone: 'sub' }));
-  if (v.away) kids.push(text('你在听自己的列表，房间里继续放', { tone: 'sub' }));
-  if (v.warn) kids.push(text(v.warn, { tone: 'bad' }));
-  if (v.fail) kids.push(text(v.fail, { tone: 'bad' }));
-  if (v.held) kids.push(text(v.held === 'pause' ? '你按了暂停' : '你在放别的', { tone: 'sub' }));
-  if (v.lost) kids.push(text('有 ' + v.lost + ' 首查不到，已经跳过', { tone: 'sub' }));
-  const host = room.role === 'host';
-  if (host) kids.push(row(...(nk.host.has('messages.compose') ? [button('私信邀请', 'invite', true)] : []), button('复制邀请链接', 'copy', !nk.host.has('messages.compose')), button('二维码', 'qr')));
-  if (v.held) kids.push(row(button('接着跟', 'follow', true)));
-  kids.push(row(...(v.away ? [] : [button('听自己的列表', 'mine')]), button(host ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
-  if (host) kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
-  return kids;
+function moreTab(v) {
+  const kids = [];
+  if (!v.away) kids.push({ type: 'item', icon: 'queue', title: '听自己的列表', sub: '房间照样挂着，随时能回来', action: 'mine' });
+  if (v.kind === 'self') kids.push(row({ type: 'button', text: '改名字', action: 'nick', input: { title: '在房间里叫什么', hint: meIn(self).name || '' } }));
+  kids.push(row(button(v.owner ? '结束房间' : '退出房间', 'leave'), button('复制排查信息', 'diag')));
+  return { children: kids };
+}
+function render(route) {
+  const v = view(), [page, want] = String(route || '').split('/'); shown = JSON.stringify(v);
+  if (page !== 'room') return { type: 'page', children: home(v) };
+  if (!v.idle) return roomPage(v, want);
+  // 人还在房间页上，房间没了
+  const why = notes.self || notes.ncm;
+  return { type: 'page', children: [text(why || '现在没有在房间里', { size: 16, weight: 700 }), row(...(leftover ? [button('听自己的列表', 'mine')] : []), button('回到一起听', 'home', true))] };
 }
 
 nk.registerFeature({
-  // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后播放列表顶上才有「一起听」，关掉时顺便退出房间
+  // 设置 → 尝鲜功能里的开关（宿主 settings.labs）；打开后曲库里才有「一起听」，关掉时顺便退出房间
   settings: [{ section: 'labs', key: 'together', type: 'switch', title: '一起听', default: false, action: 'enable' }],
-  queues: [{ id: SLOT, title: '一起听', visibleWhen: '$store.together' }],
+  entries: [{ id: 'home', title: '一起听', sub: '自建房间、网易云房间', icon: 'radio', route: '', visibleWhen: '$store.together' }],
+  // 播放列表里只在进了房间以后多一个标签，里面只有房间的歌单
+  queues: [{ id: SLOT, title: '一起听', route: '', visibleWhen: 'false' }],
   // 音源插件在私信里认出邀请时，宿主点了就调 onAction('join', { value: 链接 })
   opens: [{ id: 'join', visibleWhen: '$store.together' }],
 
-  render() { shown = JSON.stringify(view()); return { type: 'column', gap: 12, children: page() }; },
+  render: (ctx) => render(ctx && ctx.route),
 
   async onAction(a, p) {
+    const val = p ? p.value : undefined;
     switch (a) {
-      case 'enable': return p && p.value === false && (room || self) ? guard('退出', self ? leaveSelf : leave) : { refresh: false };
+      case 'enable': return val === false && (room || self) ? guard('退出', leaveAny) : { refresh: false };
       case 'plugins': return { open: 'plugins', refresh: false };
+      case 'open': return { open: ROOM, refresh: false };
+      case 'home': return { open: HOME, replace: true };
+      case 'side': side = val === 'ncm' ? 'ncm' : 'self'; return {};
+      case 'tab': if (TABS[val]) tab = val; return {};
       case 'create': return guard('开房', create);
       case 'createSelf': return guard('开房', createSelf);
       case 'server': return guard('连接', askServer);
+      case 'join': return guard('进房', () => join(val));
+      case 'resume': return guard('回到房间', p && p.kind === 'self' ? resumeSelf : resume);
+      case 'forget': nk.store.set(p && p.kind === 'self' ? 'self' : 'room', null); return {};
+      case 'leave': { const out = await guard(owner() ? '结束房间' : '退出', self ? leaveSelf : leave); return Object.assign(out, room || self ? {} : { open: HOME, replace: true }); }
+      case 'mine': return room || self || leftover ? goMine() : {};
+      case 'back': if (room || self) await run({ op: 'useQueue' }); return {};
+      case 'follow': if (self) { self.hold = ''; self.at = ''; await pulse(); } if (room) { rejoin(room); await tick(); } return {};
+      case 'copy': if (room || self) nk.ui.copy(self ? selfUrl() : inviteUrl()); return { refresh: false };
+      case 'qr': if (room || self) nk.ui.qr.show(self ? selfUrl() : inviteUrl(), { title: '让朋友扫码进房' }).catch((e) => nk.log(String(e.message || e))); return { refresh: false };
+      // 网易云房间
+      case 'invite': return invite().catch((e) => ({ toast: '邀请没有发出去：' + (e.message || e) }));
+      case 'friend': nk.store.set('friend', !!val); return { refresh: false };
+      // 自建房间
       case 'again': if (self && self.now) { self.found.delete(itemKey(self.now)); self.at = ''; await pulse(); } return {};
       case 'addMine': return guard('加歌', addMine);
       case 'vote': return self && p && VOTES[p.what] ? castVote(self, p.what) : {};
-      case 'perm': return self && p && p.value !== self.state.perm && !tell(self, 'perm', { perm: p.value }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
+      case 'perm': return self && self.state && val !== self.state.perm && !tell(self, 'perm', { perm: val }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
+      case 'mode': return self && self.state && MODES[val] && val !== self.state.mode && !tell(self, 'mode', { mode: val }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
       case 'admins': return setAdmins().catch((e) => ({ toast: String(e.message || e) }));
-      case 'chat': if (self) { self.chatOpen = !self.chatOpen; self.readTo = self.chat.length ? self.chat[self.chat.length - 1].id : 0; } return {};
-      case 'more': if (self) self.more = !self.more; return {};
+      case 'nick': { const n = String(val || '').trim().slice(0, 20); nk.store.set('nick', n || null); if (self) post(self, 'name', { name: n }); return {}; }
       case 'say': {
-        const words = String((p && p.value) || '').trim(); if (!self || !words) return {};
-        return post(self, 'say', { text: words.slice(0, 200) }) ? {} : { toast: '还没连上，没发出去' };
+        const words = String(val || '').trim().slice(0, 200); if (!self || !words) return {};
+        if (post(self, 'say', { text: words })) { self.draft = ''; self.saying = { id: opSeq, words }; return {}; }
+        unsaid(self, words); return { toast: '还没连上，没发出去' };
       }
-      case 'mode': return self && p && SELF_MODES[p.value] && p.value !== self.state.mode && !tell(self, 'mode', { mode: p.value }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
-      case 'nick': { const n = String((p && p.value) || '').trim().slice(0, 20); nk.store.set('nick', n || null); if (self) post(self, 'name', { name: n }); return {}; }
-      case 'join': return guard('进房', () => join(p && p.value));
-      case 'resume': return guard('回到房间', SELF && nk.store.get('self') ? resumeSelf : resume);
-      case 'forget': nk.store.set('room', null); nk.store.set('self', null); return {};
-      case 'leave': if (self) return guard(self.role === 'owner' ? '结束房间' : '退出', leaveSelf); return guard(room && room.role === 'host' ? '结束房间' : '退出', leave);
-      case 'invite': return invite().catch((e) => ({ toast: '邀请没有发出去：' + (e.message || e) }));
-      case 'copy': if (room || self) nk.ui.copy(self ? selfUrl() : inviteUrl()); return { refresh: false };
-      case 'qr': if (room || self) nk.ui.qr.show(self ? selfUrl() : inviteUrl(), { title: '让朋友扫码进房' }).catch((e) => nk.log(String(e.message || e))); return { refresh: false };
-      case 'friend': nk.store.set('friend', !!(p && p.value)); return { refresh: false };
-      case 'mine': return room || self || leftover ? goMine() : {};
-      case 'follow': if (self) { self.hold = ''; self.at = ''; await pulse(); } if (room) { rejoin(room); await tick(); } return {};
-      case 'diag':
-        nk.ui.copy(['一起听 ' + VERSION + ' · NEKOPLAY ' + nk.host.version + ' · ' + nk.host.platform, '状态 ' + JSON.stringify(Object.assign(view(), { users: room ? room.users.length : self ? self.members.length : 0 }, self ? { name: '', others: self.members.length, chat: self.chat.length, skew: Math.round(self.skew), drift: self.drift, lag: Math.round(self.lag), loadMs: self.loadMs } : {}))].concat('经过（UTC）', trail, '接口', log.map((x) => x.at + ' ' + x.line)).join('\n'));
-        return { refresh: false };
+      case 'diag': nk.ui.copy(diag()); return { refresh: false };
       default: return {};
     }
   },
 
   async onLifecycle(e) {
-    if (self) { if (e.type === 'disable' || e.type === 'uninstall') closeSelf(''); else if (['network', 'foreground', 'background'].includes(e.type)) await wakeSelf(self, e); return; }
+    const gone = e.type === 'disable' || e.type === 'uninstall', moved = ['network', 'foreground', 'background'].includes(e.type);
+    if (self) { if (gone) closeSelf(''); else if (moved) await wakeSelf(self, e); return; }
     if (!room) return;
-    if (e.type === 'disable' || e.type === 'uninstall') { const r = room; closeRoom(''); await nk.bus.send(via, 'end', { roomId: r.roomId }); return; }
-    if (['network', 'foreground', 'background'].includes(e.type)) await wake(room, e);
+    if (gone) { const r = room; closeRoom(''); await nk.bus.send(via, 'end', { roomId: r.roomId }); return; }
+    if (moved) await wake(room, e);
   },
 });
+
+/** 排查信息：不带名字、地址、房间号、聊天内容 */
+function diag() {
+  const S = self, r = room, v = view(), s = v.idle ? {} : lite();
+  const now = v.idle ? { idle: true, leftover, notes } : {
+    kind: v.kind, state: v.state, link: v.link, why: v.why, owner: v.owner, away: v.away, tips: v.tips, users: v.n, open: s.open, playing: s.playing, loading: s.loading, ready: s.ready, index: s.index, position: s.position,
+    ...(r ? { held: r.held, fails: r.fails } : { mode: v.mode, perm: v.perm, boss: v.boss, songs: v.size, chat: S.chat.length, skew: Math.round(S.skew), drift: S.drift, lag: Math.round(S.lag), loadMs: S.loadMs }),
+  };
+  return ['一起听 ' + VERSION + ' · NEKOPLAY ' + nk.host.version + ' · ' + nk.host.platform, '状态 ' + JSON.stringify(now)].concat('经过（UTC）', trail, '接口', log.map((x) => x.at + ' ' + x.line)).join('\n');
+}

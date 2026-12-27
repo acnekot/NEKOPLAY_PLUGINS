@@ -189,6 +189,7 @@ class Player {
       if (i >= 0) this.swap({ ...mine, index: i }); else this.adopt(mine, false);
       return { ok: true };
     }
+    if (c.op === 'useQueue') { if (this.slot) this.use(true, c.play); return { ok: true }; }
     if (c.op === 'leaveQueue') { if (this.slot) this.use(false, c.play); return { ok: true }; }
     if (!this.slot) return fail('closed');
     if (c.op === 'queueStatus') { assert.ok(!c.tone || (['ok', 'busy', 'bad'].includes(c.tone) && c.text)); this.slot.status = c.tone ? { tone: c.tone, text: c.text, live: !!c.live } : null; return { ok: true }; }
@@ -247,12 +248,13 @@ export class App {
     this.boot();
   }
   boot() {
-    this.subs = {}; this.timers = new Set();
+    this.subs = {}; this.timers = new Set(); this.float = null;
     for (const id of Object.keys(SCRIPTS)) {
+      if (id !== 'listen_together' && this.noNcm) { delete this.regs[id]; continue; }
       const { clock, server } = this, store = this.stores[id], app = this, perms = id !== 'listen_together' ? ['network'] : ['player'];
       const need = (p) => { if (!perms.includes(p)) throw new Error(id + ' 没有 ' + p + ' 权限'); };
       const FakeDate = class extends Date { constructor(...a) { a.length ? super(...a) : super(clock.now + app.skew); } static now() { return clock.now + app.skew; } };
-      const has = (n) => !(app.old && ['player.queues@2', 'nodes.status', 'player.queues@3', 'player.matchTrack'].includes(n)) && !(app.lacks || []).includes(n);
+      const has = (n) => !(app.old && ['player.queues@2', 'nodes.status', 'player.queues@3', 'player.matchTrack', 'nodes.page', 'ui.float'].includes(n)) && !(app.lacks || []).includes(n);
       const nk = {
         http: async (o) => { if (id === 'listen_together') return app.relay.http(app, o); need('network'); const r = await server.http(o); return { ...r, header: (n) => (r.headers[n] || [])[0], json: () => JSON.parse(r.body) }; },
         md5: (s) => crypto.createHash('md5').update(s).digest('hex'),
@@ -265,7 +267,7 @@ export class App {
         secureStorage: { get: async (k) => app.secure.get(k) ?? null, set: async (k, v) => { v == null ? app.secure.delete(k) : app.secure.set(k, v); }, remove: async (k) => { app.secure.delete(k); } },
         bus: { peers: () => Object.keys(app.regs).filter((x) => x !== id && app.regs[x].onPluginMessage).map((x) => ({ id: x, name: x, version: '1' })),
           send: async (to, topic, data) => { assert.ok(JSON.stringify(data).length < 256 << 10); const r = await app.regs[to].onPluginMessage({ from: app.as || id, topic, data: JSON.parse(JSON.stringify(data)) }); const out = r === undefined ? null : JSON.parse(JSON.stringify(r)); assert.ok(!/tok[AB]|MUSIC_U|csrf/.test(JSON.stringify(out)), '登录信息不能出网易云插件'); return out; } },
-        ui: { refresh() {}, toast: (t) => { app.toasts.push(t); }, prompt: async () => app.answers.shift() ?? null, choose: async (title, l) => { app.choices = JSON.parse(JSON.stringify(l)); return app.pick ?? null; }, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
+        ui: { refresh() {}, float: (o) => { app.float = o ? JSON.parse(JSON.stringify(o)) : null; }, toast: (t) => { app.toasts.push(t); }, prompt: async () => app.answers.shift() ?? null, choose: async (title, l) => { app.choices = JSON.parse(JSON.stringify(l)); return app.pick ?? null; }, copy: (t) => { app.copied = t; }, confirm: async () => app.confirm, qr: { show: async (t) => { app.qr = t; return true; } } },
         // 宿主弹窗：用户挑了 pickTo 点发送；没挑就是取消
         messages: { compose: async (o) => { app.composed = { ...o }; if (!app.pickTo) return { ok: false, reason: 'cancelled', message: '' }; try { await app.regs[o.source].sendMessage(app.pickTo, o.text); return { ok: true, name: '乙' }; } catch (e) { return { ok: false, reason: 'unknown', message: e.message }; } } },
         on: (e, f) => { (this.subs[e] = this.subs[e] || []).push(f); }, off: (e, f) => { this.subs[e] = (this.subs[e] || []).filter((x) => x !== f); },
@@ -289,7 +291,16 @@ export class App {
   }
   get ui() { return this.regs.listen_together; }
   async act(a, value, more) { const p = this.ui.onAction(a, { value, ...more }); let r; p.then((x) => { r = x; }); for (let i = 0; i < 300 && r === undefined; i++) await this.clock.run(100); assert.ok(r !== undefined, a + ' 没有返回'); return r; }
-  text() { const out = []; const walk = (n) => { if (n.text) out.push(n.text); if (n.title) out.push(n.title); if (n.label) out.push(n.label); (n.children || []).forEach(walk); }; walk(JSON.parse(JSON.stringify(this.ui.render()))); return out.join('\n'); }
+  /** 一页上的字；[route] 同宿主的 ctx.route */
+  page(route) {
+    const out = [], walk = (n) => { if (!n) return; for (const k of ['text', 'title', 'sub', 'label', 'trailing']) if (n[k]) out.push(n[k]); (n.options || []).forEach((o) => out.push(o.label)); [n.header, ...(n.children || []), n.footer].forEach(walk); };
+    const tree = JSON.parse(JSON.stringify(this.ui.render({ route }))); assert.equal(tree.type, 'page'); walk(tree); this.tree = tree; return out.join('\n');
+  }
+  /** 用户能看到的全部：在房间里是几个标签（聊天另看，看了就算读过），不在房间里是首页两栏 */
+  text() {
+    if (this.float) return ['list', 'people', 'more'].map((x) => this.page('room/' + x)).join('\n');
+    return ['self', 'ncm'].map((x) => { this.ui.onAction('side', { value: x }); return this.page(''); }).join('\n');
+  }
   play(ids, i = 0) { this.player.pick(ids.map((id) => track(id, this.ncm)), i); }
   get lamp() { const s = this.player.slot && this.player.slot.status; return s ? s.tone + (s.live ? '' : '!') : ''; }
   life(type, x) { this.ui.onLifecycle({ type, ...x }); }
