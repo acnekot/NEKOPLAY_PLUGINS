@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.4.1
+// @version 0.4.2
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot, player.queues, events.on, settings.labs
@@ -25,7 +25,7 @@
 
 if (!nk.host.has || !nk.host.has('bus') || !nk.host.has('player.queues')) throw new Error('需要更新 NEKOPLAY：一起听要用插件间消息和单独的播放队列');
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -296,7 +296,7 @@ async function invite() {
     if (now.ltType === undefined) { try { const s = readRoom(await call('status')); if (s.roomId === now.roomId) now.ltType = s.ltType; } catch (e) { /* 不影响邀请 */ } }
     if (room !== now) return { toast: '房间已经结束了' };
     const r = await nk.messages.compose({ source: via, title: '私信邀请', text: '来和我一起听歌，点开就能进房：' + inviteUrl(),
-      card: Object.assign({ type: 'together', roomId: now.roomId }, now.ltType === undefined ? {} : { ltType: now.ltType }), cardText: '我的耳机分你一半，和我一起听歌吧~' });
+      card: Object.assign({ type: 'together', roomId: now.roomId }, now.ltType === undefined ? {} : { ltType: now.ltType }), cardTitle: '加入一起听', cardText: '我的耳机分你一半，和我一起听歌吧~' });
     if (r.ok) return { toast: '邀请已经发给' + (r.name ? ' ' + r.name : '对方') };
     return r.reason === 'cancelled' ? {} : { toast: r.message || '邀请没有发出去' };
   } finally { inviting = false; }
