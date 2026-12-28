@@ -52,6 +52,39 @@ tests['谁都能控制：暂停、继续、拖进度、换歌'] = async () => {
   A.player.next(); await clock.run(200); B.player.next(); await both('同时按下一首', 9000); assert.equal(at(room).title, '歌501', '只跳一首');
   A.player.toggle(); await both('暂停'); A.player.seek(10_000); await both('停着拖进度'); assert.equal(at(room).pos, 10_000);
 };
+tests['点正在放的这首：整个房间从头放'] = async () => {
+  for (const loadMs of [30, 150, 400, 1500, 3500]) {
+    const { clock, room, A, B } = await setup(); A.player.loadMs = B.player.loadMs = loadMs;
+    const again = async (x, what) => {
+      await clock.run(20_000); const was = at(room), k = room.room.cur.k; assert.ok(was.pos > 15_000, what + '：先放一会儿');
+      x.player.load(x.player.index, true); await clock.run(loadMs + 4000); what += '，打开要 ' + loadMs;
+      assert.equal(at(room).title, was.title, what); assert.equal(room.room.cur.k, k); assert.ok(at(room).playing && at(room).pos < loadMs + 4100, what + '：房间在 ' + at(room).pos);
+      same(A, room, what + '（甲）'); same(B, room, what + '（乙）');
+    };
+    await again(A, '房主点'); await again(B, '朋友点');
+    A.player.toggle(); await clock.run(3000); assert.equal(at(room).playing, false); const n = B.player.position; assert.ok(n > 2000);
+    B.player.load(B.player.index, true); await clock.run(loadMs + 4000); assert.ok(at(room).playing && at(room).pos < loadMs + 4100, '停着时点：从头放，房间在 ' + at(room).pos); same(A, room, '停着时点（甲）'); same(B, room, '停着时点（乙）');
+  }
+};
+tests['从头放的别的走法：上一首、只有一首歌时按下一首、放完了再点最后一首、停着跟的时候点'] = async () => {
+  const { clock, room, A, B } = await setup({ n: 3 }); const near = (what, ms = 7000) => { assert.ok(at(room).playing && at(room).pos < ms, what + '：房间在 ' + at(room).pos); same(A, room, what + '（甲）'); same(B, room, what + '（乙）'); };
+  await clock.run(20_000); B.player.seek(0); await clock.run(5000); near('按上一首回到开头');
+  // 来电停着，回来直接点这首
+  await clock.run(15_000); B.player.interrupt(); await clock.run(5000); B.player.load(B.player.index, true); await clock.run(5000); near('自己停着时点');
+  await A.act('mode', 'order'); await clock.run(200_000); assert.match(A.text(), /放完了/); assert.equal(at(room).title, '歌502');
+  B.player.load(B.player.index, true); await clock.run(5000); assert.equal(at(room).title, '歌502', '点的是最后一首，就放这首'); near('放完了再点');
+  const one = await setup({ n: 1 }); await one.clock.run(20_000); one.B.player.next(); await one.clock.run(5000);
+  assert.ok(at(one.room).pos < 6000, '只有一首时按下一首，房间在 ' + at(one.room).pos); same(one.A, one.room, '一首（甲）'); same(one.B, one.room, '一首（乙）');
+};
+tests['不能控制的人点正在放的这首：只提示，接着跟房间'] = async () => {
+  for (const loadMs of [30, 400, 1500]) {
+    const { clock, room, A, B } = await setup(); B.player.loadMs = loadMs; await A.act('perm', 'role'); await clock.run(15_000);
+    const pos = at(room).pos, n = B.toasts.length; B.player.load(B.player.index, true); await clock.run(loadMs + 8000);
+    assert.ok(at(room).pos > pos + loadMs + 7000, '房间没动'); same(B, room, '拉回房间'); same(A, room, '房主'); assert.deepEqual(B.toasts.slice(n), ['房主设了只有管理员能控制，可以投票'], '只提示一次');
+    A.player.toggle(); await clock.run(3000); const m = B.toasts.length; B.player.load(B.player.index, true); await clock.run(loadMs + 5000);
+    assert.equal(at(room).playing, false); same(B, room, '停着时点'); assert.equal(B.toasts.length, m + 1, '停着时点也只提示一次');
+  }
+};
 tests['改列表：加歌、删歌、调顺序、清空后面的'] = async () => {
   const { clock, room, A, B } = await setup(); const loads = [A.player.loads, B.player.loads];
   const order = () => room.list.map((x) => x.title).join(), check = (want, what) => { assert.equal(order(), want, what); for (const x of [A, B]) assert.equal(titles(x).join(), want, what); };
@@ -140,6 +173,15 @@ tests['切回自己的列表：房间照走，回来接上；点别的列表也�
   B.player.pick([{ ...track(660), id: '@qqmusic:660' }], 0); await clock.run(3000); assert.equal(heard(B).title, '歌660'); assert.ok(!room.list.some((x) => x.title === '歌660'), '在别处点歌回到自己的列表'); same(A, room, '甲不受影响');
   B.player.use(true); await clock.run(4000); await B.act('leave'); await clock.run(500); assert.equal(B.player.slot, null); assert.equal(heard(B).title, '歌660'); assert.equal(B.clock.q.filter((t) => B.timers.has(t.id)).length, 0, '退出后不留定时器'); assert.match(A.text(), /等朋友进来/);
 };
+tests['两个人的操作编号撞上：不把别人的回音当成自己的'] = async () => {
+  const { clock, room, A, B } = await setup(); await clock.run(3000);
+  // 两边各数各的，让编号对齐：乙没权限删歌，回音前先收到甲同号的操作
+  const ids = { A: 0, B: 0 }, act = room.act.bind(room); room.act = (conn, mid, m) => { ids[mid === room.room.members[0].id ? 'A' : 'B'] = m.id; return act(conn, mid, m); };
+  await A.act('mode', 'one'); await clock.run(1000); await B.act('mode', 'all'); await clock.run(1000);
+  while (ids.B < ids.A) { await B.act('mode', room.room.mode === 'all' ? 'one' : 'all'); await clock.run(1000); } while (ids.A < ids.B) { await A.act('mode', room.room.mode === 'all' ? 'one' : 'all'); await clock.run(1000); }
+  assert.equal(ids.A, ids.B); B.delay = 900; await A.act('perm', 'role'); B.player.execute({ op: 'clearUpcoming' }); await clock.run(6000);
+  assert.equal(room.list.length, 4); for (const x of [A, B]) assert.deepEqual(titles(x), room.list.map((t) => t.title), '没删成就恢复');
+};
 tests['对时差一点：别人动了进度，不会先跳回开头、也不会断一下'] = async () => {
   for (const off of [-3, -120, -300, 250]) {
     const { clock, room, A, B } = await setup(); await clock.run(10_000); A.skew += off; const seeks = A.player.seeks; B.player.seek(45_000); let gaps = 0, low = 1e9;
@@ -198,7 +240,7 @@ tests['两边乱按一气：停手以后总能对上'] = async () => {
   for (let seed = Number(process.env.FROM || 1), end = seed + Number(process.env.SEEDS || 12); seed < end; seed++) {
     const rnd = random(seed), int = (n) => Math.floor(rnd() * n), { clock, relay, room, A, B } = await setup({ n: 5, a: { delay: 20 + int(200), skew: int(90_000) - 45_000 }, b: { delay: 20 + int(400), wrong: int(5000) - 2500 } }), done = []; let id = 900;
     const acts = {
-      toggle: (x) => x.player.track && x.player.toggle(), next: (x) => x.player.queue.length && x.player.next(), pick: (x) => x.player.queue.length && x.player.load(int(x.player.queue.length), true), seek: (x) => x.player.track && x.player.seek(int(55_000)),
+      toggle: (x) => x.player.track && x.player.toggle(), next: (x) => x.player.queue.length && x.player.next(), pick: (x) => x.player.queue.length && x.player.load(int(x.player.queue.length), true), again: (x) => x.player.track && x.player.load(x.player.index, true), seek: (x) => x.player.track && x.player.seek(int(55_000)),
       add: (x) => x.player.execute({ op: 'add', tracks: [{ ...track(++id), id: x === B ? '@qqmusic:' + id : String(id), source: x === B ? 'qqmusic' : 'netease' }], after: rnd() < .5 ? 'current' : 'end' }),
       del: (x) => { const p = x.player, i = int(p.queue.length); if (p.queue.length > 2 && i !== p.index) { p.put(p.queue.filter((_, n) => n !== i), i < p.index ? p.index - 1 : p.index); p.mark(); } },
       move: (x) => { const p = x.player, i = int(p.queue.length); if (i !== p.index) { const cur = p.track, q = p.queue.slice(), [t] = q.splice(i, 1); q.push(t); p.put(q, q.indexOf(cur)); p.mark(); } },
@@ -210,7 +252,7 @@ tests['两边乱按一气：停手以后总能对上'] = async () => {
       await clock.run(30_000); if (at(room).playing === false && room.where().wait) await clock.run(3000);
       const who = `种子 ${seed}，按过 ${done.join(' ')}`, check = () => { for (const x of [A, B]) { if (x.player.ended) assert.equal(room.where().i, x.player.index, who); else same(x, room, who + (x === A ? '：甲' : '：乙')); assert.deepEqual(titles(x), room.list.map((t) => t.title), who); assert.equal(x.lamp, 'ok', who); } };
       // 可能正好赶上换歌，或者来电后自己停着（要点「接着跟」）：再看一次，还对不上就是真的
-      try { check(); } catch { for (const x of [A, B]) if (x.text().includes('你停在这里')) await x.act('follow'); await clock.run(5000); try { check(); } catch (e) { for (const x of [A, B]) { await x.act('diag'); e.stack += '\n' + x.copied; } throw e; } }
+      try { check(); } catch { for (const x of [A, B]) if (x.text().includes('你停在这里')) await x.act('follow'); await clock.run(5000); if (room.where().wait) await clock.run(3000); try { check(); } catch (e) { for (const x of [A, B]) { await x.act('diag'); e.stack += '\n' + x.copied; } throw e; } }
     }
   }
 };

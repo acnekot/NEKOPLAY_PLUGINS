@@ -56,6 +56,14 @@ tests['房主：发出去的指令和次数合理，换歌缓冲完再报'] = as
   A.player.toggle(); await clock.run(1500); assert.equal(server.commands().at(-1).commandType, 'PAUSE');
   assert.match((await A.act('leave')).toast, /结束/); assert.equal(server.room, null); assert.equal(A.clock.q.filter((t) => A.timers.has(t.id)).length, 0, '退出后不留定时器');
 };
+tests['房主点正在放的这首从头放：朋友也从头'] = async () => {
+  for (const loadMs of [50, 400, 1500]) {
+    const { clock, A, B } = await setup('nested'); A.player.loadMs = loadMs; await clock.run(20_000);
+    const near = (what) => { for (const x of [A, B]) { assert.equal(x.now.id, '500', what); assert.ok(x.now.playing && x.player.position < loadMs + 9500, `${what}：放到 ${x.player.position}`); } assert.ok(Math.abs(A.player.position - B.player.position) < 1500, what + '：差得太多'); };
+    A.player.load(0, true); await clock.run(loadMs + 9000); near('放着时点');
+    await clock.run(15_000); A.player.toggle(); await clock.run(8000); A.player.load(0, true); await clock.run(loadMs + 9000); near('停着时点');
+  }
+};
 tests['朋友操作：房主照做，而且不发回去'] = async () => {
   const { clock, server, A } = await setup('nested', { join: false });
   server.room.users.push(USERS.tokB); await clock.run(6000);

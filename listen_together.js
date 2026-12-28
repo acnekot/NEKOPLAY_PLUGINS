@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.7.0
+// @version 0.7.1
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot@2, player.queues@4, player.matchTrack, events.on, settings.labs, net.session, messages.compose, nodes.page, nodes.queue, nodes.bubble, ui.float
@@ -31,7 +31,7 @@ if (!nk.host.has || !['bus', 'player.queues@4', 'player.matchTrack', 'nodes.page
 // 两种房间各写一段，互不引用：「网易云房间」只管 room，「自建房间」只管 self。
 // 同时只会在一个房间里，共用一份播放队列；换房间、离开、画界面这些两边都要经过的放在「两种房间共用」和「界面」两段。
 
-const VERSION = '0.7.0';
+const VERSION = '0.7.1';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -576,7 +576,7 @@ const SAFE = nk.host.has('storage.secure'), short = {};
 const vault = SAFE ? nk.secureStorage : { get: async (k) => short[k] || null, set: async (k, v) => { short[k] = v; }, remove: async (k) => { delete short[k]; } };
 const PING = 25000, SILENT = 60000, TIME_EVERY = 300000, GIVE_UP = 45000, AGAIN = 15000;
 /** 进度差多少才拉回来：刚开始放的那几秒、平时；两次之间最少隔多久 */
-const TOL_FRESH = 400, TOL = 800, FIX_GAP = 8000;
+const TOL_FRESH = 400, TOL = 800, FIX_GAP = 8000, RESTART = 2000;
 const MODES = { order: '顺序播放', one: '单曲循环', all: '列表循环', shuffle: '随机播放' };
 const ROLES = { owner: '房主', admin: '管理员', member: '' }, VOTES = { next: '切歌', pause: '暂停', play: '继续放' };
 
@@ -680,7 +680,7 @@ function openSelf(o) {
     found: new Map(),                                     // 歌 → 在本机找到的
     mirror: [], dirty: false, joined: false,              // 上次放进本机队列的 [{k, id}]；列表要不要重新放进去
     index: -1, at: '', run: false, seen: null, quiet: 0,  // 上次带到哪首、在不在出声、上次看到的进度
-    hold: '', jump: null, pend: null, away: false,        // 本机自己停下的原因、用户刚切的歌、等回音的操作
+    hold: '', jump: null, again: null, pend: null, away: false, // 本机自己停下的原因、用户刚切的歌、刚让这首从头放、等回音的操作
     fixAt: 0, fixes: 0, startAt: 0, loadMs: 800, lag: 0, timer: null, shownMode: 'loop_all',
     marks: 0, draft: '', drafts: 0,                       // 找歌的结果变过几次；没发出去的那句话
   };
@@ -750,7 +750,8 @@ function hear(S, m) {
     case 'members': S.members = m.members || []; break;
     case 'chat': if (m.m) { S.chat = S.chat.concat(m.m).slice(-50); if (!S.away || m.m.who === S.me) S.sayAt = Date.now(); } return repaint();
     case 'state': case 'list': {
-      const mine = S.pend && m.re === S.pend.id ? S.pend : null; if (mine) S.pend = null;
+      // 编号是各人自己从 1 数的，会撞上：还要是自己发的（投票通过时不写是谁）
+      const p = S.pend, mine = p && m.re === p.id && (m.by === S.me || (!m.by && p.op === 'vote')) ? p : null; if (mine) S.pend = null;
       // 自己改的列表：本机队列已经是那样了，对上号就行，不用再换一遍
       if (mine && mine.ids && m.list && m.list.length === mine.ids.length) { S.mirror = m.list.map((x, i) => ({ k: x.k, id: mine.ids[i] })); S.joined = true; }
       if (mine && mine.then) mine.then(m);
@@ -767,7 +768,7 @@ function hear(S, m) {
 }
 function take(S, state, list) {
   if (list) { S.list = list; S.dirty = true; }
-  if (state) { const old = S.state && S.state.cur; S.state = state; if (state.cur && (!old || old.k !== state.cur.k || old.playing !== state.cur.playing)) S.fixAt = S.fixes = 0; }
+  if (state) { const old = S.state && S.state.cur; S.state = state; if (state.cur && (!old || old.k !== state.cur.k || old.playing !== state.cur.playing || Math.abs(state.cur.pos - state.cur.at - old.pos + old.at) > 1000)) S.fixAt = S.fixes = 0; }
 }
 const can = (S, what) => S.can.includes(what);
 const meIn = (S) => S.members.find((m) => m.id === S.me) || {};
@@ -911,14 +912,14 @@ async function beatSelf(S) {
 async function watch(S) {
   const s = lite(), now = Date.now();
   if (!s.open) { closeSelf(''); return true; }
-  if (!s.active !== S.away) { S.away = !s.active; S.jump = null; S.hold = ''; S.seen = null; S.dirty = true; S.index = s.index; S.at = !S.away && S.mirror[s.index] ? S.mirror[s.index].k : ''; S.run = !S.away && s.want && (s.playing || s.loading); S.startAt = now; S.fixes = 0; }
+  if (!s.active !== S.away) { S.away = !s.active; S.jump = S.again = null; S.hold = ''; S.seen = null; S.dirty = true; S.index = s.index; S.at = !S.away && S.mirror[s.index] ? S.mirror[s.index].k : ''; S.run = !S.away && s.want && (s.playing || s.loading); S.startAt = now; S.fixes = 0; }
   if (S.pend) return true;
   if (S.away || !S.joined) return false;
   // 改了列表（加歌、删歌、拖顺序）
   if (s.queueRev !== S.qrev) { const f = full(); S.qrev = f.queueRev; if (edited(S, f)) return !!S.pend; }
   // 切了歌：等它开始出声再告诉房间，别人从同一个地方接上
   if (s.index !== S.index && S.mirror[s.index] && s.track && S.mirror[s.index].id === s.track.id) {
-    if (!S.jump || S.jump.i !== s.index) S.jump = { i: s.index, at: now };
+    S.again = null; if (!S.jump || S.jump.i !== s.index) S.jump = { i: s.index, at: now };
     if (s.loading && now - S.jump.at < 2500) { setTimeout(pulse, 250); return true; }
     if (!manages(S)) {
       // 不能直接切：按的是下一首就当投票切歌，别的拉回房间那首
@@ -933,8 +934,15 @@ async function watch(S) {
     return true;
   }
   S.jump = null;
-  if (now < S.quiet) return false;
   const w = locate(S.list, S.state.mode, S.state.cur, roomNow(S), S.state.gap), here = w && w.k === S.at;
+  // 还是这首，但用户让它从头放：本机重新打开了一次。自己打开歌都不带出声，不会混。等它出声再告诉房间
+  if (s.loading && s.want && here && !S.again && s.index === S.index && s.position < 500 && w.pos > RESTART) { S.again = { at: now, no: !manages(S) }; if (S.again.no) deny(S); }
+  if (S.again && !S.again.no && s.loading && now - S.again.at < 2500) { setTimeout(pulse, 250); return true; }
+  if (S.again && (!S.again.no || !s.loading)) {
+    const no = S.again.no; S.again = null;
+    if (!no && here && s.want && (s.playing || s.loading)) return restart(S, s);
+  }
+  if (now < S.quiet) return false;
   const mode = { loop_one: 'one', loop_all: 'all' }[s.mode];
   if (s.mode !== S.shownMode) {
     S.shownMode = s.mode;
@@ -951,17 +959,26 @@ async function watch(S) {
     return true;
   }
   if (!S.hold && !S.run && s.want && s.playing && here && !w.playing && !w.done) {
-    if (!manages(S)) { nk.ui.toast(DENIED); return false; }
+    if (!manages(S)) { deny(S); return false; }
+    if (s.position < 1000 && w.pos > RESTART) return restart(S, s);   // 打开得快，没看到它在缓冲
     S.run = true; S.startAt = now; S.fixes = 0; tell(S, 'play', { from: w.k }); return true; }
   if (!S.hold && !S.run && s.want && s.playing && w && w.done && manages(S)) { S.run = true; S.at = ''; tell(S, 'play', {}); return true; }
   // 拖了进度：和按时间推算的差很多。隔太久没看、正在缓冲时说不准，不算
   const p = S.seen; S.seen = s.loading ? null : { k: S.at, pos: s.position, at: now, playing: s.playing };
   if (p && S.seen && p.k === S.at && p.playing === s.playing && now - p.at < 3000 && here && !w.wait) {
     const off = s.position - (p.pos + (s.playing ? now - p.at : 0));
-    if (Math.abs(off) > (s.playing ? 2000 : 300) && Math.abs(s.position - w.pos) > (s.playing ? 1500 : 300)) { S.fixes = 0; if (!manages(S)) { nk.ui.toast(DENIED); S.startAt = 0; return false; } tell(S, 'seek', { from: w.k, pos: Math.round(s.position) }); return true; }
+    if (Math.abs(off) > (s.playing ? 2000 : 300) && Math.abs(s.position - w.pos) > (s.playing ? 1500 : 300)) { S.fixes = 0; if (!manages(S)) { deny(S); S.startAt = 0; return false; } tell(S, 'seek', { from: w.k, pos: Math.round(s.position) }); return true; }
   }
   return !!S.hold;
 }
+/** 正在放的这首从头放：房间也从头 */
+function restart(S, s) {
+  S.hold = ''; S.run = true; S.seen = null; S.startAt = Date.now(); S.fixes = 0;
+  if (!tell(S, 'go', { k: S.at, from: S.at, pos: s.playing ? Math.round(s.position) : 0, playing: true })) S.hold = 'offline';
+  return true;
+}
+/** 提示不能控制；同一次操作会看到好几回，只说一遍 */
+function deny(S) { const now = Date.now(); if (now - (S.denied || 0) > 3000) nk.ui.toast(DENIED); S.denied = now; }
 /** 本机队列和上次放进去的不一样了：是用户改的，发给房间。返回 true 表示发了（或者没连上，先不管） */
 function edited(S, f) {
   const ids = f.queue.map((t) => t.id);
