@@ -1,25 +1,27 @@
 // @id osu_motion
-// @name osu!stable 动效引擎
-// @name:en osu!stable Motion
-// @name:ja osu!stable モーション
+// @name 缓动进入动效
+// @name:en Eased Entrance Motion
+// @name:ja イージング登場モーション
 // @type motion
-// @version 2.5.0
+// @version 2.6.0
 // @minHost 0.7.1
 // @permissions motion.profile, storage
 // @author NEKOPLAY
-// @desc 选歌架式瀑布入场与侧栏留尾滑出
-// @desc:en Song-select style cascading entrances and side-panel slide-outs with trails
-// @desc:ja 選曲画面風のカスケード登場と、残像付きのサイドパネルのスライドアウト
-// @details 列表逐项瀑布入场，悬停时弹出位移
+// @desc 列表逐项缓动进入，从全透明淡入
+// @desc:en List items ease in one after another, fading in from fully transparent
+// @desc:ja リストの項目が順番に、完全な透明からフェードインしながら登場します
+// @details 列表逐项瀑布入场，默认从全透明淡入，悬停时弹出位移
 // @details 设置侧栏留尾滑出
-// @details 支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调
+// @details 保留显示区域、下滑加载方式、预设、留尾倍率与瀑布强度都能在插件里调
 // @screenshots screenshots/osu_motion-1.jpg
 // @api 4
 
+// 以前叫「osu!stable 动效引擎」。@id、文件名和预设的 key 不能改：装了旧版的人靠它们收到更新、保住设置
+
 const PRESETS = {
   stable_classic: {
-    label: 'osu!stable 经典',
-    desc: '还原经典 osu!stable 选歌架逐项瀑布滑入（28ms/48dp）、设置栏留尾滑出与 10dp 悬停弹出',
+    label: '经典',
+    desc: '列表逐项瀑布滑入（28ms/48dp）、设置栏留尾滑出与 10dp 悬停弹出',
     quick:     { easing: 'outCubic', ms: 180 },
     standard:  { easing: 'outQuart', ms: 340 },
     page:      { easing: 'outExpo',  ms: 440 },
@@ -28,8 +30,8 @@ const PRESETS = {
     effects:   { hoverShiftDp: 10, hoverTint: true, pressScale: 0.965, pageScale: true, listStaggerMs: 28, listSlideDp: 48 },
   },
   stable_tail: {
-    label: 'stable 选歌长留尾',
-    desc: '强化选歌架滑行留尾感（OutExpoTail）与更深瀑布滑入（34ms/56dp），悬停弹出 11dp',
+    label: '长留尾',
+    desc: '强化列表滑行留尾感（OutExpoTail）与更深瀑布滑入（34ms/56dp），悬停弹出 11dp',
     quick:     { easing: 'outQuart',    ms: 220 },
     standard:  { easing: 'outExpo',     ms: 440 },
     page:      { easing: 'outExpoTail', ms: 560 },
@@ -38,8 +40,8 @@ const PRESETS = {
     effects:   { hoverShiftDp: 11, hoverTint: true, pressScale: 0.96, pageScale: true, listStaggerMs: 34, listSlideDp: 56 },
   },
   stable_snappy: {
-    label: 'stable 极速干脆',
-    desc: '纯正经典 OutCubic / OutQuad 短平快响应，18ms 极速瀑布加载，零多余拖影',
+    label: '极速干脆',
+    desc: 'OutCubic / OutQuad 短平快响应，18ms 极速瀑布加载，零多余拖影',
     quick:     { easing: 'outQuad',  ms: 140 },
     standard:  { easing: 'outCubic', ms: 260 },
     page:      { easing: 'outQuart', ms: 340 },
@@ -48,8 +50,8 @@ const PRESETS = {
     effects:   { hoverShiftDp: 9, hoverTint: true, pressScale: 0.97, pageScale: true, listStaggerMs: 18, listSlideDp: 36 },
   },
   lazer_quint: {
-    label: 'lazer 五次留尾',
-    desc: '附带 osu!lazer 风格 OutQuint 长尾缓动预设供对比切换',
+    label: '五次留尾',
+    desc: 'OutQuint 五次缓出，起步快、收尾长',
     quick:     { easing: 'outExpo',  ms: 220 },
     standard:  { easing: 'outQuint', ms: 420 },
     page:      { easing: 'outQuint', ms: 560 },
@@ -74,15 +76,16 @@ const CASCADES = [
 const KEEP_ZONES = [
   { key: '0',   label: '关闭 0%',   ratio: 0.00, desc: '整屏列表均走瀑布错峰入场' },
   { key: '40',  label: '保留 40%',  ratio: 0.40, desc: '顶部 40% 区域默认直接显示，下方滑入' },
-  { key: '65',  label: '保留 65%',  ratio: 0.65, desc: '大半屏默认直接显示，仅底部边缘带 osu! 滑入（推荐）' },
+  { key: '65',  label: '保留 65%',  ratio: 0.65, desc: '大半屏默认直接显示，仅底部边缘条目滑入（推荐）' },
   { key: '85',  label: '保留 85%',  ratio: 0.85, desc: '仅底边 15% 轻滑入，几乎无等待感' },
   { key: '100', label: '全部 100%', ratio: 1.00, desc: '列表全部直接显示，保留悬停弹出与切页留尾' },
 ];
 
+// 第一项是默认值
 const SCROLL_MODES = [
-  { key: 'soft',    label: '保留轮廓滑入', minAlpha: 0.45, instant: false, desc: '下滑时新条目自带半透明轮廓快速滑入，不再空白等加载（推荐）' },
+  { key: 'fade',    label: '全透明淡入',   minAlpha: 0.00, instant: false, desc: '新条目从完全透明淡入（默认）' },
+  { key: 'soft',    label: '保留轮廓滑入', minAlpha: 0.45, instant: false, desc: '下滑时新条目自带半透明轮廓快速滑入，不留空白' },
   { key: 'instant', label: '下滑直接显示', minAlpha: 1.00, instant: true,  desc: '仅切页首屏播瀑布，往下滑时新条目直接显示零等待' },
-  { key: 'fade',    label: '全透明淡入',   minAlpha: 0.00, instant: false, desc: '从完全透明淡入（旧版行为）' },
 ];
 
 function getState() {
@@ -91,7 +94,7 @@ function getState() {
   const tail = TAILS.some(t => t.key === saved.tail) ? saved.tail : 'normal';
   const cascade = CASCADES.some(c => c.key === saved.cascade) ? saved.cascade : 'classic';
   const keep = KEEP_ZONES.some(z => z.key === saved.keep) ? saved.keep : '65';
-  const scroll = SCROLL_MODES.some(m => m.key === saved.scroll) ? saved.scroll : 'soft';
+  const scroll = SCROLL_MODES.some(m => m.key === saved.scroll) ? saved.scroll : 'fade';
   return { preset, tail, cascade, keep, scroll };
 }
 
@@ -111,7 +114,7 @@ function buildProfile() {
     listScrollInstant: sm.instant,
   });
   return {
-    name: 'osu!stable',
+    name: '缓动进入',
     preset: st.preset,
     presetLabel: p.label,
     quick: scale(p.quick),
@@ -125,7 +128,7 @@ function buildProfile() {
 
 nk.registerMotion({
   manifest() {
-    return { api: 4, type: 'motion', name: 'osu!stable 动效引擎' };
+    return { api: 4, type: 'motion', name: '缓动进入动效' };
   },
   profile() {
     return buildProfile();
@@ -138,9 +141,9 @@ nk.registerMotion({
     const prof = buildProfile();
     return {
       type: 'column', gap: 14, children: [
-        { type: 'tag', text: 'OSU!STABLE MOTION · PLUGIN API V4' },
-        { type: 'text', text: 'osu!stable 动效引擎', size: 22, weight: 800 },
-        { type: 'text', text: '还原经典 osu!stable 的选歌架悬停弹出、默认保留显示区域、设置栏留尾滑出与 500ms 背景切歌淡入。', size: 12, tone: 'sub' },
+        { type: 'tag', text: 'EASED ENTRANCE · PLUGIN API V4' },
+        { type: 'text', text: '缓动进入动效', size: 22, weight: 800 },
+        { type: 'text', text: '列表逐项缓动进入，默认从全透明淡入；还有悬停弹出、设置栏留尾滑出和切歌时的背景淡入。', size: 12, tone: 'sub' },
         {
           type: 'card', gap: 10, children: [
             { type: 'text', text: '动效预设（当前：' + p.label + '）', size: 14, weight: 700 },
@@ -177,7 +180,7 @@ nk.registerMotion({
         {
           type: 'card', gap: 10, children: [
             { type: 'text', text: '留尾滑行倍率', size: 14, weight: 700 },
-            { type: 'text', text: '想让选歌架/切页的收尾滑行更绵长可选「加长留尾 1.25×」', size: 12, tone: 'sub' },
+            { type: 'text', text: '想让列表和切页的收尾滑行更绵长可选「加长留尾 1.25×」', size: 12, tone: 'sub' },
             {
               type: 'row', gap: 8, children: TAILS.map(t => ({
                 type: 'button', text: t.label, primary: st.tail === t.key, action: 'tail', payload: { key: t.key },
@@ -242,12 +245,12 @@ nk.registerMotion({
       return { toast: '瀑布入场强度已更新' };
     }
     if (act === 'reset') {
-      nk.store.set('cfg', { preset: 'stable_classic', tail: 'normal', cascade: 'classic', keep: '65', scroll: 'soft' });
-      return { toast: '已恢复 osu!stable 经典默认配置' };
+      nk.store.set('cfg', { preset: 'stable_classic', tail: 'normal', cascade: 'classic', keep: '65', scroll: 'fade' });
+      return { toast: '已恢复默认' };
     }
     return null;
   },
   action() {
-    return { open: 'plugin:osu_motion', message: '已打开 osu!stable 动效设置' };
+    return { open: 'plugin:osu_motion', message: '已打开缓动进入动效设置' };
   },
 });

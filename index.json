@@ -352,28 +352,28 @@
     },
     {
       "id": "osu_motion",
-      "name": "osu!stable 动效引擎",
+      "name": "缓动进入动效",
       "type": "motion",
-      "version": "2.5.0",
+      "version": "2.6.0",
       "author": "NEKOPLAY",
-      "desc": "选歌架式瀑布入场与侧栏留尾滑出",
+      "desc": "列表逐项缓动进入，从全透明淡入",
       "minHost": "0.7.1",
       "permissions": "motion.profile, storage",
       "url": "osu_motion.js",
-      "sha256": "e18e75394592019929d47afc11329eff9e6bcf55bfc327570a9a78bf93c6eb1f",
+      "sha256": "0802afe423516b3a3688721f2d085e004472ee16e60eedad072333df427c99ae",
       "api": 4,
-      "details": "列表逐项瀑布入场，悬停时弹出位移\n设置侧栏留尾滑出\n支持默认保留显示区域与下滑加载方式，预设、留尾倍率与瀑布强度可在插件里热调",
+      "details": "列表逐项瀑布入场，默认从全透明淡入，悬停时弹出位移\n设置侧栏留尾滑出\n保留显示区域、下滑加载方式、预设、留尾倍率与瀑布强度都能在插件里调",
       "screenshots": [
         "screenshots/osu_motion-1.jpg"
       ],
       "i18n": {
         "en": {
-          "name": "osu!stable Motion",
-          "desc": "Song-select style cascading entrances and side-panel slide-outs with trails"
+          "name": "Eased Entrance Motion",
+          "desc": "List items ease in one after another, fading in from fully transparent"
         },
         "ja": {
-          "name": "osu!stable モーション",
-          "desc": "選曲画面風のカスケード登場と、残像付きのサイドパネルのスライドアウト"
+          "name": "イージング登場モーション",
+          "desc": "リストの項目が順番に、完全な透明からフェードインしながら登場します"
         }
       }
     },
