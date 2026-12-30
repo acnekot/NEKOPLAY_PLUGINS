@@ -139,13 +139,41 @@ const tests = {
       { fromUser: null, toUser: null, lastMsg: '坏的' },
     ] } });
     const r = plain(await s.messageThreads(0, 30));
-    assert.deepEqual(r, { more: true, items: [
+    assert.deepEqual(r, { more: true, ...(plugin === 'netease.js' ? { next: 3 } : {}), items: [
       { user: { uid: '2002', name: '乙', avatar: 'https://p1.music.126.net/y.jpg' }, text: '在吗', time: 1798290000000, unread: 2 },
       { user: { uid: '3003', name: '丙', avatar: 'https://p1.music.126.net/y.jpg' }, text: '[单曲] 海阔天空 听这首', time: 1798280000000, unread: 0 },
     ] });
     const q = log.find((l) => l.path === '/msg/private/users').data; assert.deepEqual([q.offset, q.limit, q.total], [0, 30, 'true']);
-    assert.deepEqual(plain(await load({ ...me, '/msg/private/users': { code: 200 } }).s.messageThreads(0)), { items: [], more: false });
+    assert.deepEqual(plain(await load({ ...me, '/msg/private/users': { code: 200 } }).s.messageThreads(0)), { items: [], more: false, ...(plugin === 'netease.js' ? { next: 0 } : {}) });
     await assert.rejects(load({}, '').s.messageThreads(0), /请先登录/);
+  },
+  async 私信_官方号收进文件夹() {
+    const T = 1798290000000, own = (id, name) => ({ userId: id, nickname: name, avatarUrl: 'http://p1.music.126.net/o.jpg' });
+    const row = (u, msg, time, n) => ({ fromUser: u, toUser: myself, lastMsg: JSON.stringify({ type: 6, msg }), newMsgCount: n, lastMsgTime: time });
+    const USERS = '/msg/private/users', LIST = '/communication/aggregation/dialogue/list';
+    const all = [row(own(8888, '官方号消息'), '通知甲', T, 3), row(own(9001, '官号甲'), '通知甲', T, 3), row(you, '在吗', T - 5, 1), row(own(9002, '官号乙'), '通知乙', T - 9, 2)];
+    const rec = (id, name, briefText, time, unreadCount) => ({ userInfoVO: { userInfoDetailList: [own(id, name)] }, lastMsg: { time, briefText }, msgCountVO: unreadCount === undefined ? undefined : { unreadCount } });
+    const server = { ...me, [USERS]: ({ offset }) => (offset ? { code: 200, more: false, msgs: [row(own(9002, '官号乙'), '通知乙', T - 9, 2), row({ ...you, userId: 3003, nickname: '丙' }, '早', T - 20, 0)] } : { code: 200, more: true, msgs: all }),
+      [LIST]: (d) => (JSON.parse(d.dialogueAggregationQueryMeta).time === -1 ? { code: 200, data: { more: true, records: JSON.stringify([rec(9001, '官号甲', '通知甲', T, 3), rec(9002, '官号乙', '', T - 9)]) } } : { code: 200, data: { more: false, records: [rec(9003, '官号丙', '旧通知', T - 99, 0)] } }) };
+    const { s, log } = load(server), r = plain(await s.messageThreads(0, 30));
+    assert.deepEqual(r.items.map((i) => [i.user.uid, i.unread, i.folder || '']), [['8888', 5, '8888'], ['2002', 1, '']], '里面的号不再单独列一遍，条数是里面加起来的');
+    assert.deepEqual(r.items[0].items.map((i) => [i.user.name, i.text, i.unread]), [['官号甲', '通知甲', 3], ['官号乙', '通知乙', 2], ['官号丙', '旧通知', 0]]);
+    assert.deepEqual([r.more, r.next], [true, 4], '下一页按网易云给的条数算');
+    const asked = log.filter((l) => l.path === LIST).map((l) => [l.channel, JSON.parse(l.data.dialogueAggregationQueryMeta)]);
+    assert.deepEqual(asked, [['eapi', { aggregationType: 1, relatedId: 8888, time: -1, limit: 20 }], ['eapi', { aggregationType: 1, relatedId: 8888, time: T - 9, limit: 20 }]]);
+    const p2 = plain(await s.messageThreads(4, 30)); assert.deepEqual(p2.items.map((i) => i.user.uid), ['3003'], '后面几页里的官方号也收进去'); assert.equal(log.filter((l) => l.path === LIST).length, 2, '翻页不重复问');
+    assert.equal(plain(await s.messageFolder('8888')).items.length, 3); assert.deepEqual(plain(await s.messageFolder('1')), { items: [], more: false });
+    const bad = plain(await load({ ...server, [LIST]: { code: 500 } }).s.messageThreads(0, 30)); assert.deepEqual(bad.items.map((i) => i.user.uid), ['9001', '2002', '9002'], '没问到文件夹时，里面的号照常列出来，不重复');
+    const none = load({ ...me, [USERS]: { code: 200, more: false, msgs: all.slice(2, 3) } }); await none.s.messageThreads(0, 30); assert.ok(!none.log.some((l) => l.path === LIST), '没有这一行就不多问');
+  },
+  async 私信_看过了告诉网易云() {
+    const READ = '/communication/msg/unread/count/clean', { s, log } = load({ ...me, [READ]: { code: 200, data: { success: true } } }), hits = (l) => l.filter((x) => x.path === READ);
+    assert.equal(await s.markRead('2002', 5), true);
+    assert.deepEqual(hits(log).map((l) => [l.channel, l.data.userId]), [['eapi', '2002']], '只清这一个人');
+    for (const id of ['', 0, null, undefined, '8888', 'x', '[2002]']) assert.equal(await s.markRead(id, 5), false);
+    assert.equal(hits(log).length, 1, '认不出是谁就不发，免得把全部都清了');
+    for (const reply of [{ code: 200, data: false }, { code: 200, data: { success: false } }, { code: 500 }]) { const t = load({ ...me, [READ]: reply }); await assert.rejects(t.s.markRead('2002', 5)); assert.equal(hits(t.log).length, 1); }
+    await assert.rejects(load({}, '').s.markRead('2002', 5), /请先登录/);
   },
   async 私信_对话() {
     const link = 'https://st.music.163.com/listen-together/share/?songId=1&roomId=R1_abc&inviterId=2002', want = 'https://st.music.163.com/listen-together/share/?songId=&roomId=R1_abc&inviterId=2002';
@@ -302,5 +330,5 @@ const tests = {
   },
 };
 // Beta 停更了，后来加的只在正式版里
-const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_另一种卡片格式', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址', '私信_发图片'];
+const ONLY_NEW = ['私信_图片视频表情', '私信_官方通知', '私信_官方邀请卡片', '私信_另一种卡片格式', '私信_发邀请卡片', '私信_分享歌和歌单', '私信_视频地址', '私信_发图片', '私信_官方号收进文件夹', '私信_看过了告诉网易云'];
 for (plugin of ['netease.js', 'netease_beta.js']) for (const [name, fn] of Object.entries(tests)) { if (plugin !== 'netease.js' && ONLY_NEW.includes(name)) continue; await fn(); console.log('ok', plugin, name); }
