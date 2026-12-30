@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.7.1
+// @version 0.8.0
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot@2, player.queues@4, player.matchTrack, events.on, settings.labs, net.session, messages.compose, nodes.page, nodes.queue, nodes.bubble, ui.float
@@ -14,9 +14,9 @@
 // @desc:en Listen in sync with friends: through NetEase's Listen Together, or a self-hosted room where everyone uses their own sources
 // @desc:ja 友だちと同期再生：NetEase の「一緒に聴く」、または自前の部屋で各自の音源を使用
 // @details 尝鲜功能。网易云房间用的是非官方接口，还没有大范围试过，可能不稳定，也可能触发网易云风控，建议先用小号试
-// @details 开房间后把邀请链接或二维码发给朋友；你播放、暂停、切歌、拖进度、改列表时对方跟着变，也可以让朋友一起控制
+// @details 开房间后把邀请链接或二维码发给朋友；网易云房间里双方同级，都可以播放、暂停、切歌、拖进度和改列表
 // @details 也能直接私信邀请：挑一个好友，点发送就把邀请发过去，能发成官方那种「加入一起听」卡片，也能发文字加链接；私信里收到的邀请点一下就进房
-// @details 进朋友的房间：粘贴邀请链接，就跟着对方放；自己按暂停就先不跟，随时可以接着跟
+// @details 进朋友的房间：粘贴邀请链接就能同步听歌，双方都可以直接控制播放、暂停、进度和列表
 // @details 离开房间页以后有个悬浮窗，写着状态、几个人、在放什么；能拖、能收起，点了回房间。只浮在 NEKOPLAY 里，不是系统悬浮窗
 // @details 房间的列表和你自己的分开：随时切回自己的列表单独听，房间照样挂着，切回来接上当前进度
 // @details 状态灯：绿的在线，黄的连接中，红的掉线并写明原因；掉线时歌照常放，连上后自动对齐，锁屏和切到别的应用也保持同步
@@ -31,18 +31,18 @@ if (!nk.host.has || !['bus', 'player.queues@4', 'player.matchTrack', 'nodes.page
 // 两种房间各写一段，互不引用：「网易云房间」只管 room，「自建房间」只管 self。
 // 同时只会在一个房间里，共用一份播放队列；换房间、离开、画界面这些两边都要经过的放在「两种房间共用」和「界面」两段。
 
-const VERSION = '0.7.1';
+const VERSION = '0.8.0';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
 const LIST_MAX = 500;
 const LIST_BEFORE = 100;
-/** 多久做一次（毫秒）：跟听时读房间、房主读朋友的操作、报平安；停了一分钟以上就放慢 */
-const PULL_GUEST = 3000, PULL_HOST = 5000, BEAT = 15000, IDLE_X = 3, IDLE_AFTER = 60000;
-/** 进度差多少才重新对齐：房主上报、跟听收到新指令时、跟听平时 */
+/** 多久做一次（毫秒）：双方同级，拉房间状态、报平安；停了一分钟以上就放慢 */
+const PULL = 3000, BEAT = 15000, IDLE_X = 3, IDLE_AFTER = 60000;
 /** 一次请求最多等多久；掉线后最多隔多久再试一次；连着失败几次才算掉线（前面只算连接中） */
 const WAIT = 10000, RETRY_MAX = 15000, BAD_AFTER = 2;
-const DRIFT_HOST = 2500, DRIFT_CMD = 1500, DRIFT_IDLE = 3000, SEEK_GAP = 8000;
+/** 进度差多少才重新对齐：本机上报（播放中 / 暂停时）、收到新指令时、平时跟听 */
+const DRIFT_PUSH = 2500, DRIFT_PUSH_PAUSED = 500, DRIFT_CMD = 1500, DRIFT_IDLE = 3000, SEEK_GAP = 8000;
 
 let via = SOURCES[0];   // 现在通过哪个音源插件说话
 let room = null;        // 正在的网易云房间
@@ -189,35 +189,36 @@ async function readInvite(text) {
   throw new Error('这段文字里没有认出一起听的邀请');
 }
 const inviteUrl = () => 'https://st.music.163.com/listen-together/share/?songId=' + encodeURIComponent((room.last && room.last.id) || (room.cmd && room.cmd.songId) || '')
-  + '&roomId=' + encodeURIComponent(room.roomId) + '&inviterId=' + encodeURIComponent(room.me);
+  + '&roomId=' + encodeURIComponent(room.roomId) + '&inviterId=' + encodeURIComponent(room.inviterId || room.me);
 
-// ==================== 网易云房间 ====================
+// ==================== 网易云房间（双方同级，都能控制播放、暂停、进度和列表） ====================
 // ---------- 开始 / 结束 ----------
-const saveRoom = () => nk.store.set('room', room ? { via, role: room.role, roomId: room.roomId, inviterId: room.inviterId, me: room.me, seq: room.seq } : null);
-const friendOn = () => nk.store.get('friend') !== false;
+const saveRoom = () => nk.store.set('room', room ? { via, roomId: room.roomId, inviterId: room.inviterId, me: room.me, seq: room.seq, seeded: !!room.seeded } : null);
 
-function openRoom(role, roomId, inviterId, me, seq) {
+function openRoom(roomId, inviterId, me, seq, seeded) {
   room = {
-    role, roomId: String(roomId), inviterId: String(inviterId || ''), me: String(me), seq: seq || 1, users: [], skew: 0,
-    last: null,                       // 房主：上次报给网易云的状态 { id, playing, pos, at }
-    sent: null, sentRev: -1,          // 房主：上次发的列表
-    list: '', cmd: null, key: '',     // 房间里的列表和最近一条播放指令
-    want: null, held: '', fail: '',   // 跟听：应该放什么、为什么没在跟、哪首放不了
-    noCmd: 0, seekAt: 0, quiet: 0,
+    roomId: String(roomId), inviterId: String(inviterId || me), me: String(me), seq: seq || 1, seeded: !!seeded, users: [], skew: 0,
+    joined: !!seeded,                 // 开房直接从本机列表起；进房先拉一次房间现状再允许上报，不拿空列表覆盖房间
+    last: null,                       // 最近一次与房间对齐/上报的播放状态 { id, playing, pos, at }
+    sent: null, sentRev: -1,          // 最近一次同步到/来自房间的列表
+    list: '', cmd: null, key: '',     // 房间列表和最近一条播放指令
+    cmdAt: 0, resync: false,          // 自己发指令的服务器时间；需要重对齐时强制应用最新指令
+    held: '', fail: '', failId: '',   // 掉线暂停/系统打断；本机放不了的歌
+    noCmd: 0, seekAt: 0, quiet: 0, away: false, loadAt: 0, offlineAct: false,
     pullAt: 0, beatAt: 0, retryAt: 0, fails: 0, refused: 0, verify: false, warn: '',
     link: 'busy', why: '', okAt: 0, blocked: false,   // 状态灯：busy 连接中 / ok 在线 / bad 掉线，why 是掉线的原因
   };
-  notes.ncm = ''; leftover = ''; saveRoom(); jot('进房 ' + role);
+  notes.ncm = ''; leftover = ''; saveRoom(); jot('进房');
   nk.off('onPlayerChange', onChange); nk.on('onPlayerChange', onChange);
   beatOn();
 }
 /** [keep]：正在听房间时别停，列表留着接着放，等用户自己切回去 */
 function closeRoom(why, keep) {
   const s = lite();
-  leftover = keep && s.active && (s.playing || s.loading) ? room.role : '';
+  leftover = keep && s.active && (s.playing || s.loading) ? (room.seeded ? 'seeded' : 'ncm') : '';
   room = null; saveRoom(); jot('离开房间 ' + (why || ''));
   notes.ncm = why ? why + (leftover ? '，这份列表接着放' : '') : '';
-  if (leftover) { run({ op: 'openQueue', locked: false }).catch(() => {}); run({ op: 'queueStatus' }).catch(() => {}); }
+  if (leftover) { run({ op: 'openQueue', apart: true }).catch(() => {}); run({ op: 'queueStatus' }).catch(() => {}); }
   else { run({ op: 'closeQueue' }).catch(() => {}); nk.off('onPlayerChange', onChange); }   // 正在听房间的话，宿主会换回用户自己的列表
   beatOff();
   repaint();
@@ -241,15 +242,15 @@ async function create() {
   await leaveAny();
   const cur = readRoom(await call('status'));
   if (cur.inRoom && cur.roomId) {
-    if (!(await nk.ui.confirm('你已经在一个房间里', '要结束那个房间，再开一个新的吗？', { ok: '结束并新开' }))) return {};
+    if (!(await nk.ui.confirm('你已经在一个房间里', '要退出那个房间，再开一个新的吗？', { ok: '退出并新开' }))) return {};
     await call('end', { roomId: cur.roomId });
   }
   const r = readRoom(await call('create'));
   if (!r.roomId) throw new Error('网易云没有给出房间号');
-  openRoom('host', r.roomId, me.uid, me.uid);
+  openRoom(r.roomId, me.uid, me.uid, 1, true);
   room.ltType = r.ltType;
   room.users = r.users || [];
-  await run({ op: 'openQueue', from: 'current' });   // 照着现在的列表开，声音不断
+  await run({ op: 'openQueue', from: 'current', apart: true });   // 照着现在的列表开，声音不断；别处点列表不破坏房间队列
   await tick();
   return { toast: '房间开好了，把邀请发给朋友', open: ROOM };
 }
@@ -260,13 +261,16 @@ async function joinNcm(text) {
   if (room && inv.roomId === room.roomId) return { toast: '已经在这个房间里了' };
   if (!(await askLeave('换到这个房间'))) return {};
   await leaveAny();
-  try { await call('accept', inv); } catch (e) {
+  let joinedRoom = null;
+  try { joinedRoom = readRoom(await call('accept', inv)); } catch (e) {
     // 没登录、风控、网络的错照原话说；别的多半是房间没了
     if (!e.api || [301, -460, -462].includes(e.api) || e.api >= 500) throw e;
     throw new Error('进不去，这个房间可能已经结束了，让朋友重新邀请你。网易云说：' + e.message);
   }
-  openRoom('guest', inv.roomId, inv.inviterId, me.uid);
-  await run({ op: 'openQueue', locked: true });
+  openRoom(inv.roomId, inv.inviterId, me.uid, 1, false);
+  if (joinedRoom && joinedRoom.users) room.users = joinedRoom.users;
+  if (joinedRoom && joinedRoom.ltType !== undefined) room.ltType = joinedRoom.ltType;
+  await run({ op: 'openQueue', apart: true });   // 双方同级：队列不锁定，双方都可以增删排序、切歌、拖进度、暂停
   await tick();
   return { toast: '已经进房', open: ROOM };
 }
@@ -291,7 +295,7 @@ async function leave() {
   let told = true;
   try { await call('end', { roomId: r.roomId }); } catch (e) { told = false; }
   if (room === r) closeRoom(told ? '' : '本机已经退出，但没能通知网易云，过一会儿房间会自己结束');
-  return { toast: r.role === 'host' ? '房间已结束' : '已退出房间' };
+  return { toast: '已退出房间' };
 }
 /** 重开应用后：上次的房间还在就接着用 */
 async function resume() {
@@ -299,24 +303,23 @@ async function resume() {
   const me = await whoami(old.via);
   const s = readRoom(await call('status'));
   if (me.uid !== old.me || s.inRoom === false || (s.roomId && s.roomId !== old.roomId)) { nk.store.set('room', null); return { toast: '上次的房间已经结束了' }; }
-  openRoom(old.role, old.roomId, old.inviterId, old.me, old.seq);
+  const seeded = old.seeded !== undefined ? !!old.seeded : old.role === 'host';
+  openRoom(old.roomId, old.inviterId || s.creator || old.me, old.me, old.seq, false);
+  room.seeded = seeded;
   if (s.users) room.users = s.users;
-  if (old.role === 'guest') await run({ op: 'openQueue', locked: true }); else await reopen(room);
+  if (s.ltType !== undefined) room.ltType = s.ltType;
+  await run({ op: 'openQueue', apart: true });
   await tick();
+  // 如果房间里还没有列表且本机正在放网易云的歌，照着当前列表补上
+  if (room && !room.joined && songKey(heard().track)) {
+    room.joined = true;
+    await run({ op: 'openQueue', from: 'current', apart: true });
+    await tick();
+  }
   return { toast: '已经回到房间', open: ROOM };
 }
 
-/** 房主重开应用：列表和进度照房间里现在的接上；读不到就照着本机正在放的列表 */
-async function reopen(r) {
-  const d = await call('pull', { roomId: r.roomId }), cmd = readCommand(d, Date.now() + r.skew), tracks = await songs(readList(d));
-  if (room !== r) return;
-  if (!tracks.length) { await run({ op: 'openQueue', from: 'current' }); return; }
-  const i = cmd ? tracks.findIndex((t) => songKey(t) === cmd.songId) : -1;
-  await run({ op: 'openQueue' });
-  await run({ op: 'replace', tracks, index: Math.max(0, i), position: i >= 0 ? Math.round(Math.max(0, targetPos(cmd.at ? cmd : Object.assign(cmd, { playing: false }), tracks[i].duration))) : 0, mode: 'loop_all', play: i >= 0 && cmd.playing });
-}
-
-// ---------- 主循环 ----------
+// ---------- 主循环（双方同级，统一收发逻辑） ----------
 /** 每秒一次，播放状态一变也来一次；同时只跑一个，跑的时候又变了就紧接着再跑一次 */
 async function tick() {
   if (!room) return;
@@ -328,22 +331,32 @@ async function tick() {
 }
 async function step() {
   const r = room, now = Date.now();
-  if (r && r.fails && r.role === 'guest') offline(r);
+  if (r && r.fails) offline(r);
   if (!r || now < r.retryAt) return;
   try {
     if (r.verify) {
-      // 上次出过错：先问清楚房间还在不在，在的话房主把列表和进度重发一遍
+      // 上次出过错：先问清楚房间还在不在；掉线期间有主动操作过就上报，否则重拉一次对齐
       const s = readRoom(await call('status')); if (room !== r) return;
       if (s.inRoom === false || (s.roomId && s.roomId !== r.roomId) || (r.refused >= 3 && !s.inRoom && !s.roomId)) return ended();
+      if (s.users) r.users = s.users;
       r.verify = false; r.beatAt = now;
-      // 掉线时歌照常往下放，现在放到的可能和对方不一样：不当成用户自己切的，重新对一次
-      if (r.role === 'host') { r.last = null; r.sent = null; } else { r.key = ''; r.list = ''; if (!r.held) r.want = null; }
+      if (r.offlineAct) { r.offlineAct = false; r.sent = null; }
+      else { r.key = ''; r.list = ''; r.pullAt = 0; }
     }
-    if (r.role === 'host') await hostPush(r); else guestWatch(r);
-    if (room !== r) return;
-    if (lite().playing) r.playAt = now;
-    const slow = now - (r.playAt || (r.playAt = now)) < IDLE_AFTER ? 1 : IDLE_X;
-    if (now - r.pullAt >= (r.role === 'host' ? PULL_HOST : PULL_GUEST) * slow) { r.gap = Math.min(now - (r.pulled || now), 20000); r.pullAt = r.pulled = now; await pull(r); if (room !== r) return; }
+    if (!r.joined) {
+      // 刚进房：先拉取房间现状（列表与当前进度），就绪后再参与上报
+      r.gap = 0; r.pullAt = r.pulled = now;
+      await pull(r); if (room !== r) return;
+    } else {
+      await peerPush(r); if (room !== r) return;
+      if (lite().playing) r.playAt = now;
+      const slow = now - (r.playAt || (r.playAt = now)) < IDLE_AFTER ? 1 : IDLE_X;
+      if (now - r.pullAt >= PULL * slow) {
+        r.gap = Math.min(now - (r.pulled || now), 20000);
+        r.pullAt = r.pulled = now;
+        await pull(r); if (room !== r) return;
+      }
+    }
     if (now - r.beatAt >= BEAT) { r.beatAt = now; await beat(r); if (room !== r) return; }
     r.fails = r.refused = 0; r.blocked = false; r.okAt = Date.now(); light(r, 'ok');
   } catch (e) {
@@ -363,11 +376,23 @@ function light(r, link, why, raw) {
   if (r.link !== link || (raw && r.why !== why)) jot({ ok: '在线', busy: '连接中', bad: '掉线' }[link] + (raw ? ' ' + raw : ''));
   r.link = link; r.why = why || '';
 }
-/** 掉线时跟听的一方：歌自己往下放，只记住用户有没有按暂停，免得连上以后又给他放起来 */
+/** 掉线期间观察本机：记住暂停（免得连上后突然出声），以及用户有没有主动换歌/改列表 */
 function offline(r) {
   const s = lite();
-  if (r.away || Date.now() < r.quiet || s.loading || !s.ready || !s.active) return;
-  if (!r.held && r.want && r.want.playing && !s.playing) r.held = 'pause';
+  if (r.away || Date.now() < r.quiet || s.loading || !s.active) return;
+  if (s.queueRev !== r.sentRev) r.offlineAct = true;
+  const id = songKey(s.track);
+  if (id && r.last && id !== r.last.id) {
+    const l = r.list ? r.list.split(',') : [], i = l.indexOf(r.last.id);
+    // 顺序自然播完进入下一首不算主动切歌，避免和对方掉线后的主动切歌冲突
+    if (r.last.playing && i >= 0 && id === l[(i + 1) % l.length] && s.position < 15000) {
+      r.last = { id, playing: !!s.playing, pos: Math.round(s.position), at: s.at };
+    } else {
+      r.offlineAct = true;
+    }
+  }
+  if (!s.ready) return;
+  if (!r.held && r.last && r.last.playing && !s.playing && !s.want) r.held = 'pause';
   else if (r.held === 'pause' && s.playing) r.held = '';
 }
 /** 网络或前后台变了 */
@@ -390,13 +415,8 @@ async function beat(r) {
   if (st.inRoom === false || (st.roomId && st.roomId !== r.roomId)) return ended();
   if (st.users) r.users = st.users;
 }
-async function pull(r) {
-  const d = await call('pull', { roomId: r.roomId }); if (room !== r) return;
-  const ids = readList(d), cmd = readCommand(d, Date.now() + r.skew);
-  if (r.role === 'guest') await follow(r, ids, cmd); else if (friendOn()) await obey(r, cmd);
-}
 
-// ---------- 房主 ----------
+// ---------- 上报（双方同级：列表、换歌、播放/暂停、进度都上报） ----------
 /** 发给房间的列表：只有网易云的歌；太长时取当前这首前后的一段 */
 function windowOf(s) {
   const all = []; let at = 0;
@@ -407,18 +427,53 @@ function windowOf(s) {
 }
 const expected = (x) => (x.playing ? x.pos + (Date.now() - x.at) : x.pos);
 
-/** 本机状态和上次报的一比，差什么报什么：列表 → 换歌 → 播放 / 暂停 → 进度 */
-async function hostPush(r) {
-  const s = lite(), id = songKey(s.track), last = r.last;
+/** 把当前播放器快照记成「已与房间同步」，避免把刚应用的远端状态再发回去 */
+function syncLast(r, id, playing) {
+  const s = lite();
+  if (songKey(s.track) === id) r.last = { id, playing: playing !== undefined ? !!playing : !!s.playing, pos: Math.round(s.position), at: s.at };
+}
+
+/** 本机状态和上次同步的一比，差什么报什么：切走/切回 → 列表 → 换歌 → 播放/暂停 → 进度 */
+async function peerPush(r) {
+  const s = lite();
+  // 切去听自己的列表 / 切回房间：不在房间时不干预对方，切回来立刻按房间最新进度对齐
+  if (!s.active !== r.away) {
+    r.away = !s.active;
+    if (!r.away) { r.quiet = Date.now() + 600; r.resync = true; r.key = ''; r.pullAt = 0; again = true; }
+    return;
+  }
+  if (r.away || Date.now() < r.quiet) return;
+  const id = songKey(s.track), last = r.last;
+  // 掉线暂停 / 来电打断期间：用户再按播放就立刻恢复同步
+  if (r.held) {
+    if (s.playing && s.want) { rejoin(r); return; }
+    if (id && last && id !== last.id) r.held = '';   // 主动换歌了，恢复上报
+    else return;
+  }
   if (!id) {
     r.warn = s.track ? '正在放的不是网易云的歌，对方听不到' : '';
     if (last && last.playing) await command(r, 'PAUSE', { id: last.id, playing: false, pos: last.pos, at: Date.now() });
     return;
   }
   // 刚切的歌还在缓冲：等它出声再报，对方才对得上；太久没好就不等了
-  const fresh = !last || last.id !== id;
   if (s.loading) { r.loadAt = r.loadAt || Date.now(); if (Date.now() - r.loadAt < 4000) return; } else r.loadAt = 0;
-  if (s.queueRev !== r.sentRev || !r.sent || !r.sent.has(id)) {
+  // 本机这首歌放不了（VIP / 无版权）时停在本地等下一首，不向对方发 PAUSE
+  if (!s.playing && !s.ready && s.want) {
+    if (!r.fail || r.failId !== id) {
+      r.fail = title(s.track) + '本机放不了（可能要会员或没有版权），等对方换下一首';
+      r.failId = id;
+    }
+    return;
+  }
+  // 来电、拔耳机等系统打断（s.want 仍是 true，但播放器停了）：只停自己，不暂停对方
+  if (!s.playing && s.ready && s.want && last && last.playing && last.id === id) {
+    r.held = 'system';
+    return;
+  }
+  // 这首歌之前标记了本机放不了：如果还是这首且没放出来，允许改列表但不发 PAUSE
+  const blockedHere = r.fail && r.failId === id && !s.playing;
+  // 1. 列表有变化就同步给房间（加歌、删歌、调整顺序、替换列表）
+  if (s.queueRev !== r.sentRev || !r.sent || (!blockedHere && !r.sent.has(id))) {
     const all = full(), ids = windowOf(all);
     if (ids.length && (!r.sent || ids.join() !== r.list)) {
       await call('list', { roomId: r.roomId, userId: num(r.me), version: r.seq++, ids }); if (room !== r) return;
@@ -426,34 +481,24 @@ async function hostPush(r) {
     }
     r.sentRev = all.queueRev;
   }
+  if (blockedHere) return;
+  // 2. 换歌 / 播放暂停 / 拖进度
   const now = { id, playing: !!(s.playing || s.loading), pos: Math.round(s.position), at: s.at };
+  const fresh = !last || last.id !== id;
   if (fresh) await command(r, 'GOTO', now);
   else if (last.playing !== now.playing) await command(r, now.playing ? 'PLAY' : 'PAUSE', now);
-  else if (Math.abs(expected(now) - expected(last)) > DRIFT_HOST) await command(r, 'seek', now);
+  else if (Math.abs(expected(now) - expected(last)) > (now.playing ? DRIFT_PUSH : DRIFT_PUSH_PAUSED)) await command(r, 'seek', now);
   if (room === r && /不是网易云/.test(r.warn)) r.warn = '';
 }
 async function command(r, type, st) {
   const seq = r.seq++;
   await call('command', { roomId: r.roomId, commandType: type, progress: Math.round(st.pos), playStatus: st.playing ? 'PLAY' : 'PAUSE', formerSongId: r.last && r.last.id !== st.id ? r.last.id : '-1', targetSongId: num(st.id), clientSeq: seq });
   if (room !== r) return;
-  r.last = st; saveRoom();
-  if (r.role === 'host' && type === 'GOTO') r.fail = '';
-}
-/** 朋友在他那边操作了：只认写明是别人发的、没处理过的指令，照做之后当成「已经报过」，不再发回去 */
-async function obey(r, cmd) {
-  // 第一次读到的可能是上一轮留下的旧指令，只记下来
-  const first = !r.primed; r.primed = true;
-  if (!cmd || cmd.key === r.key) return;
-  r.key = cmd.key;
-  if (first) return;
-  if (!cmd.uid || cmd.uid === r.me || (cmd.at && r.last && cmd.at < r.last.at + r.skew)) return;
-  await apply(r, cmd);
-  if (room !== r) return;
-  const s = lite();
-  if (songKey(s.track) === cmd.songId) r.last = { id: cmd.songId, playing: !!s.playing, pos: s.position, at: s.at };
+  r.last = st; r.cmdAt = Date.now() + r.skew; saveRoom();
+  if (type === 'GOTO') { r.fail = ''; r.failId = ''; }
 }
 
-// ---------- 跟听 ----------
+// ---------- 拉取与应用（双方同级：同步列表与对方的播放/暂停/进度/换歌） ----------
 /** 指令里的歌现在应该放到哪（毫秒） */
 function targetPos(cmd, dur) {
   if (!cmd.playing) return cmd.progress;
@@ -468,10 +513,10 @@ async function songs(ids) {
 /** 把本机带到指令说的状态：放哪首、放还是停、放到哪 */
 async function apply(r, cmd) {
   if (!cmd.at) cmd.at = Date.now() + r.skew;
-  r.quiet = Date.now() + 60000;   // 这段时间里播放器的变化是自己弄的
+  r.quiet = Infinity;   // 这段时间里播放器的变化是自己弄的
   try {
     let s = full();
-    if (songKey(s.track) !== cmd.songId || (!s.ready && !s.loading)) {
+    if (songKey(s.track) !== cmd.songId || (!s.ready && !s.loading && !s.playing)) {
       let i = s.queue.findIndex((t) => songKey(t) === cmd.songId);
       if (i < 0) {
         const [t] = await songs([cmd.songId]); if (room !== r) return;
@@ -486,86 +531,121 @@ async function apply(r, cmd) {
       if (room !== r) return;
       if (!res.ok && res.reason === 'superseded') return;
       if (!res.ok) return missing(r, cmd, title(t) + '本机放不了（可能要会员或没有版权），等对方换下一首');
+      r.sentRev = full().queueRev;
       s = lite();
     }
-    r.fail = ''; r.want = { id: cmd.songId, playing: cmd.playing };
+    r.fail = ''; r.failId = '';
     const pos = targetPos(cmd, s.duration);
     if (!cmd.playing && (s.playing || s.loading)) await run({ op: 'pause' });
     if (pos >= 0 && Math.abs(lite().position - pos) > DRIFT_CMD) { r.seekAt = Date.now(); await run({ op: 'seek', position: Math.round(targetPos(cmd, s.duration)) }); }
     if (cmd.playing && !s.playing && !s.loading) await run({ op: 'play' });
-  } finally { r.quiet = Date.now() + 1200; }
+    syncLast(r, cmd.songId, cmd.playing);
+  } finally { r.quiet = Date.now() + 400; }
 }
-/** 放不了：停在那里等下一首，不换别的音源，也不自己往后跳 */
+/** 放不了：停在那里等下一首，不换别的音源，也不自己往后跳，也不暂停对方 */
 async function missing(r, cmd, why) {
-  r.fail = why; r.want = { id: cmd.songId, playing: false };
+  r.fail = why; r.failId = cmd.songId;
+  r.last = { id: cmd.songId, playing: false, pos: 0, at: Date.now() };
   if (lite().playing) await run({ op: 'pause' });
 }
 
-/** 列表变了就换掉后面的歌，正在放的不打断；第一次进房整个换掉 */
+/** 列表变了就按房间顺序更新队列，正在放的不打断；第一次进房整个换掉 */
 async function setList(r, ids, cmd) {
   const tracks = await songs(ids); if (room !== r) return;
   if (!tracks.length) { r.warn = '房间里的歌一首都没查到'; return; }
   r.lost = ids.length - tracks.length;
   const s = lite(), cur = songKey(s.track);
-  r.quiet = Date.now() + 60000;
+  r.quiet = Infinity;
   try {
     const at = tracks.findIndex((t) => songKey(t) === cur);
     if (!r.joined || (at < 0 && !cmd)) {
       const i = cmd ? tracks.findIndex((t) => songKey(t) === cmd.songId) : 0;
+      const idx = Math.max(0, i);
       const go = !!cmd && i >= 0 && cmd.playing;
-      const pos = go || (cmd && i >= 0) ? Math.max(0, targetPos(cmd, tracks[i].duration)) : 0;
-      const res = await run({ op: 'replace', tracks, index: Math.max(0, i), position: Math.round(pos), mode: 'loop_all', play: go, wait: true });
+      const pos = cmd && i >= 0 ? Math.max(0, targetPos(cmd, tracks[i].duration)) : 0;
+      const res = await run({ op: 'replace', tracks, index: idx, position: Math.round(pos), mode: 'loop_all', play: go, wait: true });
       if (room !== r) return;
       r.joined = true;
-      r.want = { id: songKey(tracks[Math.max(0, i)]), playing: go };
-      if (cmd && i >= 0 && !res.ok && res.reason !== 'superseded') { await missing(r, cmd, title(tracks[i]) + '本机放不了（可能要会员或没有版权），等对方换下一首'); r.key = cmd.key; }
+      r.sentRev = full().queueRev;
+      r.sent = new Set(ids);
+      if (cmd && i >= 0 && !res.ok && res.reason !== 'superseded') {
+        await missing(r, cmd, title(tracks[i]) + '本机放不了（可能要会员或没有版权），等对方换下一首');
+        r.key = cmd.key;
+      } else {
+        if (cmd && i >= 0) r.key = cmd.key;
+        syncLast(r, songKey(tracks[idx]), go);
+      }
+    } else if (at >= 0) {
+      // 保留正在放的歌不断音，同时保持与房间完全一致的曲目顺序
+      const swapped = await run({ op: 'swap', tracks, index: at });
+      if (room !== r) return;
+      if (!swapped.ok) {
+        const rest = tracks.slice(at + 1).concat(tracks.slice(0, at));
+        await run({ op: 'clearUpcoming' });
+        if (rest.length) await run({ op: 'add', tracks: rest, after: 'current' });
+      }
+      r.sentRev = full().queueRev;
+      r.sent = new Set(ids);
     } else {
-      const rest = at < 0 ? tracks : tracks.slice(at + 1).concat(tracks.slice(0, at));
       await run({ op: 'clearUpcoming' });
-      if (rest.length) await run({ op: 'add', tracks: rest, after: 'current' });
+      if (tracks.length) await run({ op: 'add', tracks, after: 'current' });
+      r.sentRev = full().queueRev;
+      r.sent = new Set(ids);
     }
-  } finally { r.quiet = Date.now() + 1200; }
+  } finally { r.quiet = Date.now() + 400; }
 }
 
-async function follow(r, ids, cmd) {
+async function pull(r) {
+  const d = await call('pull', { roomId: r.roomId }); if (room !== r) return;
+  const ids = readList(d), cmd = readCommand(d, Date.now() + r.skew);
   // 指令没带时间：当作在上次读和这次读的正中间发出的
   if (cmd && !cmd.at) cmd.at = r.cmd && r.cmd.key === cmd.key ? r.cmd.at : Date.now() + r.skew - (r.cmd ? r.gap / 2 : 0);
   if (cmd) { r.cmd = cmd; r.noCmd = 0; } else r.noCmd++;
   if (r.held) return;
   const list = ids.join();
   if (list && list !== r.list) { await setList(r, ids, cmd); if (room !== r) return; r.list = list; }
-  if (!cmd) { r.warn = r.noCmd >= 3 ? '读不到对方放到哪，现在只同步了列表' : ''; return; }
-  r.warn = '';
-  if (cmd.key !== r.key) { r.key = cmd.key; if (cmd.uid !== r.me) await apply(r, cmd); return; }
-  // 没有新指令：同一首歌、都在放时，差得多才拉回来，太频繁会卡
-  const s = lite(), pos = targetPos(cmd, s.duration);
-  if (r.fail || !cmd.playing || !s.playing || pos < 0 || songKey(s.track) !== cmd.songId || Date.now() - r.seekAt < SEEK_GAP) return;
-  if (Math.abs(s.position - pos) > DRIFT_IDLE) { r.seekAt = Date.now(); r.quiet = Date.now() + 1200; await run({ op: 'seek', position: Math.round(pos) }); }
-}
-/** 看看用户自己有没有动过播放器：动了就先不跟，免得和他抢 */
-function guestWatch(r) {
-  const s = lite(), id = songKey(s.track);
-  // 用户在听自己的列表：房间这份照样跟着对方，切走、切回来时都按最新的指令重新对一次
-  if (!s.active !== !!r.away) { r.away = !s.active; rejoin(r); return; }
-  if (r.away || Date.now() < r.quiet || !r.want) return;
-  if (s.loading) return;
-  if (r.held) {
-    // 自己按暂停之后又按了播放：接着跟
-    if (r.held === 'pause' && s.playing && id === r.want.id) rejoin(r);
+  if (!cmd) {
+    if (!r.joined && !ids.length) r.joined = true;
+    r.warn = r.noCmd >= 3 ? '读不到对方的播放进度，现在只同步了列表' : '';
     return;
   }
-  if (id !== r.want.id) {
-    // 上一首自然放完进了列表里的下一首：对方的换歌指令马上就到，先放着
-    const l = r.list.split(','), i = l.indexOf(r.want.id);
-    if (r.want.playing && i >= 0 && id === l[(i + 1) % l.length] && s.position < 15000 && r.nearEnd) { r.want = { id, playing: true }; return; }
-    r.held = 'other'; return;
+  r.warn = '';
+  if (cmd.key !== r.key) {
+    const stale = cmd.at && r.cmdAt && cmd.at < r.cmdAt - 1000;
+    const fromOther = !cmd.uid || cmd.uid !== r.me;
+    r.key = cmd.key;
+    const expiredSelf = !fromOther && cmd.playing && targetPos(cmd, lite().duration || 60000) < 0;
+    if ((r.resync && !expiredSelf) || (fromOther && !stale)) {
+      r.resync = false;
+      await apply(r, cmd);
+      if (room === r && !r.joined) r.joined = true;
+    } else {
+      r.resync = false;
+    }
+    return;
   }
-  r.nearEnd = s.duration > 0 && s.duration - s.position < 8000;
-  if (s.playing === r.want.playing) return;
-  if (!s.playing && !s.ready) { r.fail = title(s.track) + '本机放不了（可能要会员或没有版权），等对方换下一首'; r.want.playing = false; return; }
-  r.held = s.playing ? 'other' : 'pause';
+  r.resync = false;
+  // 没有新指令：同一首歌、都在放时，差得多才拉回来，太频繁会卡
+  const s = lite(), pos = targetPos(cmd, s.duration);
+  if (r.fail || r.away || !cmd.playing || !s.playing || pos < 0 || songKey(s.track) !== cmd.songId || Date.now() - r.seekAt < SEEK_GAP) return;
+  if (Math.abs(s.position - pos) > DRIFT_IDLE) {
+    r.seekAt = Date.now(); r.quiet = Date.now() + 400;
+    await run({ op: 'seek', position: Math.round(pos) });
+    if (room === r) syncLast(r, cmd.songId, true);
+  }
 }
-function rejoin(r) { r.held = ''; r.want = null; r.key = ''; r.fail = ''; r.pullAt = 0; if (r.role === 'guest' && r.list && !r.list.split(',').includes(songKey(lite().track))) r.list = ''; again = true; }
+function rejoin(r) { r.held = ''; r.key = ''; r.fail = ''; r.failId = ''; r.resync = true; r.pullAt = 0; again = true; }
+/** 网易云房间：把用户自己列表里的网易云歌曲加进房间队列 */
+async function addMineNcm() {
+  const r = room; if (!r) return {};
+  const own = nk.player.snapshot({ slot: '@own' }), cur = full();
+  const have = new Set((cur.queue || []).map(songKey).filter(Boolean));
+  const add = (own.queue || []).filter((t) => { const k = songKey(t); return k && !have.has(k); }).slice(0, Math.max(0, LIST_MAX - (cur.queue || []).length));
+  if (!add.length) return { toast: (cur.queue || []).length >= LIST_MAX ? '列表满了，最多 ' + LIST_MAX + ' 首' : '你的列表里没有新的网易云歌曲' };
+  await run({ op: 'add', tracks: add, after: 'end' });
+  again = true; setTimeout(tick, 100);
+  return { toast: '加了 ' + add.length + ' 首' };
+}
 
 // ==================== 自建房间 ====================
 // 不经过网易云：房间的列表和进度放在自己部署的中转服务上（relay/ 目录），每台设备用自己装的音源放同一首歌。
@@ -1113,9 +1193,9 @@ function tidy() {
 function forget() { leftover = ''; notes.ncm = notes.self = ''; nk.off('onPlayerChange', onChange); }
 /** 回到自己的列表；房间照样挂着 */
 async function goMine() {
-  const from = leftover;   // 'host'、'guest' 或者 'self'
-  // 房主的那份是照着自己的列表开的：直接关，这首在自己的列表里就接着放
-  if (from !== 'host') await run({ op: 'leaveQueue', play: true });
+  const from = leftover;   // 'seeded'、'ncm' 或者 'self'
+  // 照着自己列表开的那份：直接关，这首在自己的列表里就接着放
+  if (from !== 'seeded') await run({ op: 'leaveQueue', play: true });
   if (from) { forget(); await run({ op: 'closeQueue' }); }
   return {};
 }
@@ -1125,7 +1205,7 @@ async function guard(what, fn) {
   try { return (await fn()) || {}; } catch (e) { jot(what + '没成功 ' + (e.message || e)); return { toast: what + '没成功：' + plain(e) }; } finally { busy = ''; nk.ui.refresh(); }
 }
 
-const owner = () => (room ? room.role === 'host' : !!self && self.role === 'owner');
+const owner = () => (room ? false : !!self && self.role === 'owner');
 /** 已经在房间里时先问一句；不在就直接过 */
 async function askLeave(what) {
   if (!room && !self) return true;
@@ -1162,12 +1242,14 @@ function view() {
 }
 const songOf = (t) => (t ? { title: t.title, artist: t.artist || '', cover: t.cover || '' } : null);
 function ncmView(s) {
-  const r = room, host = r.role === 'host', away = !s.active, boss = r.users.find((u) => u.uid === (host ? r.me : r.inviterId));
+  const r = room, away = !s.active, other = r.users.find((u) => u.uid !== r.me);
   return {
-    kind: 'ncm', name: host ? '我的房间' : (boss && boss.name ? boss.name + ' 的房间' : '朋友的房间'), song: songOf(s.track), link: r.link, why: r.why, owner: host, away, busy, tab, side,
-    state: host ? '房间开着' : away ? '房间挂着' : r.held ? '暂时没在跟' : r.fail ? '等下一首' : '正在跟着听',
-    n: Math.max(1, r.users.length), people: r.users.map((u) => ({ id: u.uid, name: u.name || '听众', cover: u.avatar || '', me: u.uid === r.me, badge: u.uid === (host ? r.me : r.inviterId) ? '房主' : '' })),
-    tips: [r.warn && { t: r.warn, bad: true }, r.fail && { t: r.fail, bad: true }, r.held && { t: r.held === 'pause' ? '你按了暂停' : '你在放别的', follow: true }, r.lost && { t: '有 ' + r.lost + ' 首查不到，已经跳过' }].filter(Boolean),
+    kind: 'ncm', name: other && other.name ? '和 ' + other.name + ' 一起听' : '网易云一起听', song: songOf(s.track), link: r.link, why: r.why, owner: false, away, busy, tab, side,
+    state: away ? '房间挂着' : r.held ? '暂时没在同步' : r.fail ? '等下一首' : r.users.length >= 2 ? '正在一起听' : '等朋友进来',
+    n: Math.max(1, r.users.length), people: r.users.map((u) => ({ id: u.uid, name: u.name || '听众', cover: u.avatar || '', me: u.uid === r.me, badge: '' })),
+    tips: [r.warn && { t: r.warn, bad: true }, r.fail && { t: r.fail, bad: true },
+      r.held && { t: r.held === 'pause' ? '你按了暂停' : '只停了你自己，房间里继续放', follow: true },
+      r.lost && { t: '有 ' + r.lost + ' 首查不到，已经跳过' }].filter(Boolean),
   };
 }
 const badge = (m) => (m.role === 'owner' || m.role === 'admin' ? ROLES[m.role] : m.acting ? '临时管理' : '');
@@ -1294,14 +1376,17 @@ function listTab(v) {
     kids.push(row(button('把我的列表加进来', 'addMine')));
     if (!v.size) kids.push(text('还没有歌，把你的列表加进来，或者在别处长按一首歌点「加入播放队列」', { tone: 'sub', size: 13 }));
   }
+  if (v.kind === 'ncm') {
+    kids.push(row(button('把我的列表加进来', 'addMine')));
+  }
   return { children: kids.concat(list) };
 }
 const idIn = (S, x) => { const m = S.mirror.find((y) => y.k === x.k); return m ? m.id : trackOf(S, x).id; };
 function peopleTab(v) {
-  const kids = [row(button('复制邀请链接', 'copy', true), button('二维码', 'qr'), ...(v.kind === 'ncm' && v.owner ? [button('私信邀请', 'invite')] : []))];
+  const kids = [row(button('复制邀请链接', 'copy', true), button('二维码', 'qr'), ...(v.kind === 'ncm' ? [button('私信邀请', 'invite')] : []))];
   v.people.forEach((p) => kids.push({ type: 'item', key: 'p' + p.id, cover: p.cover || '', icon: 'user', title: p.name + (p.me ? '（我）' : ''), trailing: p.badge }));
   if (v.n < 2) kids.push(text('等朋友进来', { tone: 'sub' }));
-  if (v.kind === 'ncm' && v.owner) kids.push({ type: 'switch', label: '朋友也能控制', value: friendOn(), action: 'friend' });
+  if (v.kind === 'ncm') kids.push(text('双方同级，都可以控制播放、暂停、进度和列表', { tone: 'sub', size: 13 }));
   if (v.kind === 'self' && v.owner && v.can.includes('roles')) {
     kids.push({ type: 'select', label: '谁能控制', options: [{ value: 'all', label: '所有人' }, { value: 'role', label: '房主和管理员' }], value: v.perm, action: 'perm' });
     if (v.n > 1) kids.push(row(button('设管理员', 'admins')));
@@ -1358,10 +1443,9 @@ nk.registerFeature({
       case 'qr': if (room || self) nk.ui.qr.show(self ? selfUrl() : inviteUrl(), { title: '让朋友扫码进房' }).catch((e) => nk.log(String(e.message || e))); return { refresh: false };
       // 网易云房间
       case 'invite': return invite().catch((e) => ({ toast: '邀请没有发出去：' + (e.message || e) }));
-      case 'friend': nk.store.set('friend', !!val); return { refresh: false };
-      // 自建房间
+      // 自建房间 / 网易云房间共用加歌
       case 'again': if (self && self.now) { self.found.delete(itemKey(self.now)); self.at = ''; await pulse(); } return {};
-      case 'addMine': return guard('加歌', addMine);
+      case 'addMine': return guard('加歌', self ? addMine : addMineNcm);
       case 'vote': return self && p && VOTES[p.what] ? castVote(self, p.what) : {};
       case 'perm': return self && self.state && val !== self.state.perm && !tell(self, 'perm', { perm: val }) ? { toast: '还没连上，等一下再改' } : { refresh: false };
       case 'mode': return self && self.state && MODES[val] && val !== self.state.mode && !tell(self, 'mode', { mode: val }) ? { toast: '还没连上，等一下再改' } : { refresh: false };

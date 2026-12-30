@@ -153,7 +153,7 @@ tests['进房就打开房间页，悬浮窗跟着房间变；离开后回到首�
 tests['在一种房间里去另一种：先问一句，答应了才离开'] = async () => {
   const { clock, server, relay, room, A } = await setup({ a: {}, join: false }); A.stores.netease.set('cookie', JSON.stringify('MUSIC_U=tokA; __csrf=abc')); await clock.run(3000);
   await A.act('side', 'ncm'); assert.match(A.page(''), /你在自建房间里/); A.confirm = false; assert.equal((await A.act('create')).toast, undefined); assert.ok(room.open); assert.equal(server.room, null);
-  A.confirm = true; assert.match((await A.act('create')).toast, /房间开好了/); await clock.run(3000); assert.equal(room.open, false, '自建的结束了'); assert.ok(server.room); assert.match(A.page('room'), /房间开着/); assert.equal(A.float.sub, '1 人');
+  A.confirm = true; assert.match((await A.act('create')).toast, /房间开好了/); await clock.run(3000); assert.equal(room.open, false, '自建的结束了'); assert.ok(server.room); assert.match(A.page('room'), /等朋友进来|正在一起听/); assert.equal(A.float.sub, '1 人');
   assert.match((await A.act('createSelf')).toast, /房间开好了/); await clock.run(3000); assert.equal(server.room, null); assert.equal([...relay.rooms.values()].at(-1).open, true); same(A, [...relay.rooms.values()].at(-1), '换回自建');
 };
 tests['空着开房：等人加歌，把自己的列表加进去'] = async () => {
