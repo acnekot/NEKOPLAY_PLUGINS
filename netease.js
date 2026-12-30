@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.5.0
+// @version 2.6.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -19,7 +19,7 @@
 // @details 登录账号和会员账号分开设：登录账号管歌单、喜欢、私信，会员账号管取歌，各自能指定只走哪条接口（设置 → 播放 → 账号和接口）
 // @details 会员歌能放整首就放整首，放不了整首时放试听片段；试听不会缓存，也不能下载
 // @details 会员账号默认沿用登录账号；也可以单独扫码登录一个会员号，登录账号放不了、或者给的音质偏低的歌用它来在线播放，凭证存在系统密钥库
-// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
+// @details 尝鲜：账号最近播放、上传到云盘、副歌标记、动态封面、私信（看过的会告诉网易云，官方号收在一个文件夹里；在 设置 → 尝鲜功能 里打开，要新版 NEKOPLAY）
 // @details 扫码登录后同步歌单、喜欢与个人主页，看用户的关注和粉丝，改自己的头像、昵称、性别、生日、地区和简介
 // @details 给「一起听」插件转发房间接口；登录信息只留在这个插件里，不会传给别的插件
 // @screenshots screenshots/netease-1.jpg
@@ -29,7 +29,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -350,7 +350,7 @@ async function uid() {
 function saveCookie(text) {
   const ck = authCookie(text);
   if (!ck) throw new Error('没有拿到 MUSIC_U，请改用粘贴 Cookie');
-  nk.store.set('cookie', ck); uidCache = null; low = {}; dropCard('login');
+  nk.store.set('cookie', ck); uidCache = null; low = {}; dmOfficials = null; dropCard('login');
 }
 /** 实际是哪一档。照返回里写的来；没写、或者写着无损给的却是 MP3 这类，按格式和码率算 */
 function levelOf(d, asked) {
@@ -616,6 +616,32 @@ const dmUser = (u) => { const b = userBrief(u); return { uid: b.uid, name: b.nam
 const dmList = (j, ...keys) => { const d = dmObj(j.data) || {}; for (const k of keys) { if (Array.isArray(j[k])) return j[k]; if (Array.isArray(d[k])) return d[k]; } return Array.isArray(j.data) ? j.data : []; };
 const dmHas = (...keys) => ({ ok: (j) => { const d = dmObj(j.data) || {}; return Array.isArray(j.data) || keys.some((k) => Array.isArray(j[k]) || Array.isArray(d[k])); } });
 const dmMore = (j) => !!(j.more !== undefined ? j.more : (dmObj(j.data) || {}).more);
+/** 会话列表里「官方号消息」那一行的用户号，它是个文件夹，没有这个人 */
+const DM_OFFICIAL = '8888';
+/** 上次问到的官方号会话 { items, more }，翻后面几页时用来认哪些要收进去；dmBoxed：这次的列表里有「官方号消息」这一行 */
+let dmOfficials = null, dmBoxed = false;
+/** 官方号的会话，新的在前；一页 20 条，最多问 5 页。rows 是会话列表里已经有的，这边没写的字和条数从那边补 */
+async function officialThreads(rows) {
+  const items = [], seen = {}, have = {};
+  (rows || []).forEach((r) => { have[r.user.uid] = r; });
+  let time = -1, more = true;
+  for (let n = 0; n < 5 && more; n++) {
+    const j = await api('communication/aggregation/dialogue/list', { dialogueAggregationQueryMeta: JSON.stringify({ aggregationType: 1, relatedId: Number(DM_OFFICIAL), time, limit: 20 }) }, APP_ONLY);
+    const d = dmObj(j.data) || {}, l = typeof d.records === 'string' ? JSON.parse(d.records) : d.records;
+    if (!Array.isArray(l)) throw new Error('没有读到官方号消息');
+    l.forEach((x) => {
+      const u = dmObj(((dmObj(x.userInfoVO) || {}).userInfoDetailList || [])[0]), m = dmObj(x.lastMsg) || {}, cnt = (dmObj(x.msgCountVO) || {}).unreadCount;
+      if (!u || !u.userId) return;
+      const user = dmUser(u), had = seen[user.uid], old = have[user.uid] || {}, unread = Number(cnt != null ? cnt : had ? 0 : old.unread) || 0;
+      // 同一个号可以分几种通知，合成一行
+      if (had) { had.unread += unread; return; }
+      items.push(seen[user.uid] = { user, text: dmStr(m, 'briefText').slice(0, 120) || old.text || '', time: Number(m.time) || old.time || 0, unread });
+    });
+    const last = l.length ? Number((dmObj(l[l.length - 1].lastMsg) || {}).time) || 0 : 0;
+    more = d.more === true && last > 0 && last !== time; time = last;
+  }
+  return { items, more: false };
+}
 function dmLogin() { if (!loggedIn()) throw new Error('请先登录网易云'); }
 /** 给一个人发一条，只走客户端接口、只发一次：出错就抛，不换通道、不重发 */
 async function dmOnce(id, rel, data) {
@@ -1065,12 +1091,44 @@ nk.register({
   /** 会话列表，新的在前 */
   async messageThreads(offset, limit) {
     dmLogin();
-    const me = await uid(), j = await api('msg/private/users', { offset: offset || 0, limit: limit || 30, total: 'true' }, dmHas('msgs', 'users', 'list'));
-    const items = dmList(j, 'msgs', 'users', 'list').map((x) => {
+    const at = Number(offset) || 0, me = await uid(), j = await api('msg/private/users', { offset: at, limit: limit || 30, total: 'true' }, dmHas('msgs', 'users', 'list'));
+    const raw = dmList(j, 'msgs', 'users', 'list'), rows = raw.map((x) => {
       const u = [x.fromUser, x.toUser, x.user].map(dmObj).find((o) => o && o.userId && String(o.userId) !== me);
       return u ? { user: dmUser(u), text: dmBrief(x.lastMsg !== undefined ? x.lastMsg : x.msg), time: Number(x.lastMsgTime || x.time) || 0, unread: Number(x.newMsgCount) || 0 } : null;
     }).filter(Boolean);
-    return { items, more: dmMore(j) };
+    const box = rows.find((r) => r.user.uid === DM_OFFICIAL);
+    let items = rows.filter((r) => r !== box), folder = null;
+    if (!at) { dmOfficials = null; dmBoxed = false; }
+    if (box) dmBoxed = true;
+    // 列表里既有「官方号消息」这一行，也有它里面的每个号。能开文件夹就收进去，不能（旧版宿主、没问到）就只留里面的号，两种都不重复
+    if (nk.host.has('messages.folders') && dmBoxed) {
+      if (!dmOfficials) dmOfficials = await officialThreads(rows).catch(() => null);
+      const inside = dmOfficials && dmOfficials.items;
+      if (inside && inside.length) {
+        const known = new Set(inside.map((r) => r.user.uid));
+        items = items.filter((r) => !known.has(r.user.uid));
+        if (box) folder = Object.assign({}, box, { text: inside[0].text || box.text, time: inside[0].time || box.time, unread: inside.reduce((n, r) => n + r.unread, 0), folder: DM_OFFICIAL, items: inside });
+      }
+    }
+    if (folder) items = items.concat(folder).sort((a, b) => b.time - a.time);
+    return { items, more: dmMore(j), next: at + raw.length };
+  },
+  /** 「官方号消息」里面的会话 */
+  async messageFolder(id) {
+    dmLogin();
+    if (String(id) !== DM_OFFICIAL) return { items: [], more: false };
+    return dmOfficials = await officialThreads();
+  },
+  /** 告诉网易云和这个人的对话看过了，只清这一个；用户打开对话、看到内容之后宿主才调 */
+  async markRead(id) {
+    dmLogin();
+    const to = String(id);
+    // 空的用户号会把所有会话都清掉，不能发
+    if (!/^[1-9]\d*$/.test(to) || to === DM_OFFICIAL) return false;
+    const j = await api('communication/msg/unread/count/clean', { userId: to }, APP_WRITE);
+    if (j.data === false || (dmObj(j.data) || {}).success === false) throw new Error('网易云没有记下已读');
+    if (dmOfficials) dmOfficials.items.forEach((r) => { if (r.user.uid === to) r.unread = 0; });
+    return true;
   },
   /** 和一个人的对话；before 是已经有的最早一条的时间，0 从最新的开始 */
   async messages(id, before, limit) {
@@ -1232,7 +1290,7 @@ nk.register({
   },
   /** 粘贴 Cookie 登录（至少要有 MUSIC_U） */
   async setCookie(text) { saveCookie(text); return { state: 'done' }; },
-  async logout() { nk.store.set('cookie', null); uidCache = null; low = {}; dropCard('login'); },
+  async logout() { nk.store.set('cookie', null); uidCache = null; low = {}; dmOfficials = null; dropCard('login'); },
 
   // ---------- 换设备时搬账号（宿主 accounts.migrate） ----------
   exportCredentials() { return loggedIn() ? { format: 'ncm-v1', cookie: cookie() } : null; },

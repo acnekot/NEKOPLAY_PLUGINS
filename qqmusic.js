@@ -3,7 +3,7 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.13.0
+// @version 1.13.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 接口说明见本体仓库 docs/plugin-api.md。协议笔记见本体仓库 docs/qq-protocol.md（只记事实，不含第三方代码）。
 // 登录后才有的功能是照公开资料里的接口事实写的，没有用真账号核对过：返回对不上时按「没有」处理或报错，不编数据。
 
-const VERSION = '1.13.0';
+const VERSION = '1.13.1';
 const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg', GATE_SIGNED = 'https://u.y.qq.com/cgi-bin/musics.fcg';
 const CDN = 'https://isure.stream.qqmusic.qq.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -354,6 +354,8 @@ async function dmSessions(first) {
     const n = x.new_msg || {}, b = dmBody(n);
     return { user: { uid, name: str(u, 'nick') || 'QQ 音乐用户', avatar: https(str(u, 'avatar')) }, text: b.link ? '[链接] ' + b.link.title : b.image ? '[图片]' : b.text, time: msOf(n.time || x.sort_time), unread: Number(x.new_msg_cnt) || 0 };
   }).filter(Boolean);
+  const done = nk.store.get('dmRead') || {};
+  items.forEach((x) => { if (x.time && x.time <= (done[x.user.uid] || 0)) x.unread = 0; });
   return { items, more: !!dmTail };
 }
 
@@ -488,7 +490,7 @@ async function finish(d, type, ctx) {
 /** 换账号、退出时清掉上一个账号的缓存 */
 function forget() {
   feedCache = null; fmStarted = false; appRest = 0; likedMids = null; askedMe = false; loginDead = false; asked.login = 0;
-  nk.store.set('fmSeen', null); nk.store.set('streamLog', null);
+  nk.store.set('fmSeen', null); nk.store.set('streamLog', null); nk.store.set('dmRead', null);
   dmTail = null;
   [myDirIds, dmSession, dmAt].forEach((o) => Object.keys(o).forEach((k) => delete o[k]));
 }
@@ -1403,6 +1405,14 @@ nk.register({
       return Object.assign({ id: String(x.id || ''), mine: who ? who === c.euin : str(from, 'uin') === String(c.id), time }, dmBody(x));
     });
     return { items, more: Number(d.has_more) === 1 && items.length > 0 };
+  },
+  /** 看过和这个人的对话了。QQ 音乐只有「全部标为已读」，会把没打开的也清掉，所以只在这里记到哪一条，不告诉 QQ 音乐 */
+  async markRead(uid, time) {
+    const all = nk.store.get('dmRead') || {}, t = Number(time) || 0;
+    if (!uid || t <= (all[uid] || 0)) return true;
+    all[uid] = t;
+    nk.store.set('dmRead', Object.fromEntries(Object.entries(all).sort((a, b) => b[1] - a[1]).slice(0, 200)));
+    return true;
   },
   /** 云盘里能对上曲库的歌；只有文件、没有歌曲编号的放不了，不列 */
   async cloud() {

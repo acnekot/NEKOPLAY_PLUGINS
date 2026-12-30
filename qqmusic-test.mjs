@@ -267,6 +267,10 @@ const tests = {
     assert.ok(m.items[1].debug.includes('msg_type=9') && !m.items[1].debug.includes('秘密'), '排查信息里没有内容'); assert.equal(x.named('GetMessage')[0].param.session_id, 'S1');
     const old = plain(await x.s.messages('U1', 1798285000000, 30)); assert.equal(x.named('GetMessage')[1].param.last_id, 'm1'); assert.deepEqual([old.items[0].link.title, old.more], ['活动', false]);
     assert.deepEqual(plain(await x.s.messages('U1', 5, 30)), { items: [], more: false }); assert.equal(x.s.sendMessage, undefined);
+    // 看过的只记在这里：QQ 音乐只有「全部标为已读」，不能替用户清掉没打开的
+    const n = x.log.length; await x.s.markRead('U1', 1798290000000); await x.s.markRead('U1', 5); assert.equal(x.log.length, n, '不发任何请求');
+    assert.equal(plain(await x.s.messageThreads(0, 30)).items[0].unread, 0); x.store.dmRead = { U1: 1798289999999 }; assert.equal(plain(await x.s.messageThreads(0, 30)).items[0].unread, 2, '有新消息又标出来');
+    await x.s.logout(); assert.ok(!x.store.dmRead);
   },
   async 云盘() {
     const x = load({ GetMatchAudio: (p) => (p.page_no === 1 ? { info_list: [{ song_info: T('m1', 11) }, { song_info: { mid: '' }, filename: 'eA==' }], has_more: 1 } : { info_list: [{ song_info: T('m2', 12) }], has_more: 0 }) });

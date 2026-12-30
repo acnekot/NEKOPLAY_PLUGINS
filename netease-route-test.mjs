@@ -108,7 +108,7 @@ const tests = {
       assert.ok(!(ra && ra.error), fn + ' ' + JSON.stringify(ra)); assert.deepEqual(ra, rb, fn); assert.deepEqual(ra, rc, fn + ' 客户端断了悄悄换');
     }
     const missing = Object.keys(load().s).filter((k) => typeof load().s[k] === 'function' && !(k in READS) && !(k in WRITES));
-    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendImage', 'sendMessage', 'sessionProfile', 'setCookie', 'shareMessage', 'songChorus', 'uploadImage', 'verifyCredentials'], '新加的功能要放进上面两张表里');
+    assert.deepEqual(missing.sort(), ['cloudUpload', 'dynamicCover', 'exportCredentials', 'fmModes', 'importCredentials', 'loginCheck', 'loginModes', 'loginQr', 'logout', 'markRead', 'messageFolder', 'onAction', 'onPluginMessage', 'regions', 'render', 'resolvePlayback', 'sendCard', 'sendImage', 'sendMessage', 'sessionProfile', 'setCookie', 'shareMessage', 'songChorus', 'uploadImage', 'verifyCredentials'], '新加的功能要放进上面两张表里');
   },
   async '每个改数据的功能：只发一次，没成也不换接口重发，下一次点才走另一条'() {
     for (const [fn, [args, first, path]] of Object.entries(WRITES)) {
@@ -130,10 +130,10 @@ const tests = {
     assert.equal(Object.keys(t.kv.route || {}).length, 0);
   },
   async '只有客户端才有的功能：指定网页接口时照样走客户端，不换'() {
-    const only = { 'song/chorus': ok({ chorus: [] }), 'songplay/dynamic-cover': ok({ data: {} }), 'msg/private/send': ok() };
+    const only = { 'song/chorus': ok({ chorus: [] }), 'songplay/dynamic-cover': ok({ data: {} }), 'msg/private/send': ok(), 'communication/msg/unread/count/clean': ok({ data: { success: true } }), 'communication/aggregation/dialogue/list': ok({ data: { more: false, records: '[]' } }) };
     const t = load({ ...SERVER, ...only }, { store: { transport: 'weapi' } });
-    await t.s.songChorus('5'); await t.s.dynamicCover('5'); await t.s.sendMessage('2002', '在吗');
-    assert.deepEqual(t.log.filter((l) => l.path in only).map((l) => l.ch), ['eapi', 'eapi', 'eapi']);
+    await t.s.songChorus('5'); await t.s.dynamicCover('5'); await t.s.sendMessage('2002', '在吗'); await t.s.markRead('2002', 1); await t.s.messageFolder('8888');
+    assert.deepEqual(t.log.filter((l) => l.path in only).map((l) => l.ch), ['eapi', 'eapi', 'eapi', 'eapi', 'eapi']);
     for (const bad of [NET, { __status: 502 }, risk]) { const w = load({ ...SERVER, 'msg/private/send': bad }); await assert.rejects(w.s.sendMessage('2002', 'x')); assert.equal(w.log.filter((l) => l.path === 'msg/private/send').length, 1); }
   },
   async '客户端断了：第一次两条各发一次，歇着的时候直接走网页，到点再回去'() {
