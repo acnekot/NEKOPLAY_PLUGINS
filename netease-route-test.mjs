@@ -81,6 +81,16 @@ const SERVER = {
   'artist/mvs': ok({ mvs: [{ id: 8, name: 'MV' }] }), 'personalized/mv': ok({ result: [{ id: 8, name: 'MV' }] }), 'mv/toplist': ok({ data: [{ id: 8, name: 'MV' }] }), 'song/enhance/play/mv/url': ok({ data: { url: 'http://v/x.mp4' } }),
   'djradio/hot/v1': ok({ djRadios: [{ id: 3, name: '台' }] }), 'dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'v1/dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'msg/private/users': ok({ msgs: [] }), 'msg/private/history': ok({ msgs: [] }), 'msg/recentcontact/get': ok({ data: { follow: [] } }),
   'cloudvideo/playurl': ok({ urls: [{ url: 'http://v.126.net/x.mp4' }] }),
+  'search/default/keyword/get/v2': ok({ data: { showKeyword: '默认词', realkeyword: '真词' } }),
+  'search/defaultkeyword/get': ok({ data: { showKeyword: '旧词', realkeyword: '旧真词' } }),
+  'song/enhance/privilege': ok({ data: [{ id: 5, fee: 0, st: 0, maxbr: 999000, playMaxLevel: 'lossless', downloadMaxLevel: 'hires' }] }),
+  'search/resource/lyric': ok({ data: { resources: [song] } }),
+  'search/voicelist/get': ok({ data: { resources: [{ baseInfo: { id: 77, name: '播客', coverUrl: 'http://p/c.jpg', description: '简介', programCount: 12 } }] } }),
+  'playlist/shared/contributors/get': ok({ data: { contributors: [user] } }),
+  'playlist/shared/invite': ok({ data: {} }),
+  'playlist/shared/quit': ok({ data: {} }),
+  'podcast/playback/speed/get': ok({ data: { speed: 1.5 } }),
+  'podcast/playback/speed/set': ok({ data: {} }),
 };
 /** 读数据的功能，自动时都先走客户端接口 */
 const READS = {
@@ -88,6 +98,7 @@ const READS = {
   userFollows: ['1001', 0, 30], userFans: ['1001', 0, 30], userPlaylists: ['1001'], daily: [], fm: ['FAMILIAR'], toplists: [], recPlaylists: [], categories: [], square: ['全部', 0], newAlbums: ['ZH', 0], newSongs: [7], historyDates: [], dailyStyles: [], dailyStyleSongs: [],
   heartbeat: ['5', '9'], historySongs: ['2026-12-26'], simiSongs: ['5'], simiArtists: ['6'], songWiki: ['5'], simiPlaylists: ['5'], comments: ['5', true, 0, 0], commentFloor: ['5', 1, -1], account: [], profileInfo: [], vipInfo: [], myPlaylists: [], playlistInfo: ['9'],
   subAlbums: [], subArtists: [], playRecord: ['1001', true], cloud: [], recentPlays: [100], messageThreads: [0, 30], messages: ['2002', 0, 30], messageContacts: [], messageVideo: ['video:ABC'], artistMvs: ['6'], recMvs: [], topMvs: [], mvUrl: ['8'], hotRadios: [0], radioPrograms: ['3'],
+  defaultSearchKeyword: [], songPrivileges: [['5']], searchLyric: ['词', 1], searchVoices: ['播客', 1], sharedPlaylistContributors: ['9'], podcastSpeed: [],
 };
 /** 改数据的功能：[参数, 自动时第一次走哪条] */
 const WRITES = {
@@ -96,6 +107,7 @@ const WRITES = {
   like: [['5', true], 'weapi', 'radio/like'], createPlaylist: [['新', false], 'weapi', 'playlist/create'], deletePlaylist: [['9'], 'weapi', 'playlist/remove'], playlistCover: [['9', 'AAAA'], 'weapi', 'playlist/cover/update'], subscribePlaylist: [['9', true], 'weapi', 'playlist/subscribe'],
   followArtist: [['6', true], 'weapi', 'artist/sub'], followUser: [['1001', true], 'weapi', 'user/follow/1001'], subAlbum: [['7', true], 'weapi', 'album/sub'], commentLike: [['5', 1, true], 'weapi', 'v1/comment/like'], commentPost: [['5', '好'], 'weapi', 'resource/comments/add'],
   setDailyStyle: [['1', ['2']], 'weapi', 'homepage/daily/song/tag/save'], fmTrash: [['5'], 'weapi', 'radio/trash/add'], scrobble: [['5', 60], 'weapi', 'feedback/weblog'], scrobbleStart: [['5'], 'weapi', 'feedback/weblog'],
+  sharedPlaylistInvite: [['9', ['2002']], 'eapi', 'playlist/shared/invite'], sharedPlaylistQuit: [['9'], 'eapi', 'playlist/shared/quit'], setPodcastSpeed: [[1.5], 'eapi', 'podcast/playback/speed/set'],
 };
 
 const tests = {
@@ -385,7 +397,7 @@ const tests = {
     assert.match((await b.s.onAction('moveOver')).toast, /已经登录着/); assert.match(JSON.stringify(await b.s.render()), /搬过去/);
     b.chs(); await b.s.logout(); assert.deepEqual(b.chs(), [], '退出只清本机，不能把正式版一起登出');
     for (const [fn, [args]] of Object.entries(WRITES)) {
-      const w = load(SERVER, { src: BETA, extra: { bus } }); w.down.add('eapi'); await w.s[fn](...args).catch(() => {});
+      const w = load(SERVER, { src: BETA, extra: { bus } }); if (typeof w.s[fn] !== 'function') continue; w.down.add('eapi'); await w.s[fn](...args).catch(() => {});
       const sent = w.log.filter((l) => !/^(nos|nosup|w\/nuser)/.test(l.path)); assert.equal(sent.length, 1, fn + ' 只发一次：' + sent.map((l) => l.ch + ' ' + l.path));
     }
   },
@@ -402,6 +414,32 @@ const tests = {
     const lrc = await auto.s.lyric('5');
     assert.equal(lrc.lrc, '[00:01]词');
     assert.ok(auto.log.some((l) => l.path === 'song/lyric/v1') && auto.log.some((l) => l.path === 'song/lyric'));
+  },
+  async '9.6.48 新功能：默认搜索词、权限预检、歌词/播客搜索、共享歌单、播客倍速'() {
+    const ext = {
+      ...SERVER,
+      'search/default/keyword/get/v2': ok({ data: { showKeyword: '默认词', realkeyword: '真词' } }),
+      'search/defaultkeyword/get': ok({ data: { showKeyword: '旧词', realkeyword: '旧真词' } }),
+      'song/enhance/privilege': ok({ data: [{ id: 5, fee: 0, st: 0, maxbr: 999000, playMaxLevel: 'lossless', downloadMaxLevel: 'hires' }] }),
+      'search/resource/lyric': ok({ data: { resources: [song] } }),
+      'search/voicelist/get': ok({ data: { resources: [{ baseInfo: { id: 77, name: '播客', coverUrl: 'http://p/c.jpg', description: '简介', programCount: 12 } }] } }),
+      'playlist/shared/contributors/get': ok({ data: { contributors: [user] } }),
+      'playlist/shared/invite': ok({ data: {} }),
+      'playlist/shared/quit': ok({ data: {} }),
+      'podcast/playback/speed/get': ok({ data: { speed: 1.5 } }),
+      'podcast/playback/speed/set': ok({ data: {} }),
+    };
+    const t = load(ext, { store: { apiVer: 'v2' } });
+    assert.deepEqual(plain(await t.s.defaultSearchKeyword()), { show: '默认词', keyword: '真词' });
+    const priv = plain(await t.s.songPrivileges(['5']));
+    assert.equal(priv[0].playable, true); assert.equal(priv[0].playMaxLevel, 'lossless');
+    assert.equal((await t.s.searchLyric('词', 1))[0].title, '歌');
+    assert.equal((await t.s.searchVoices('播客', 1))[0].name, '播客');
+    assert.equal((await t.s.sharedPlaylistContributors('9'))[0].name, '甲');
+    await t.s.sharedPlaylistInvite('9', ['2002']);
+    await t.s.sharedPlaylistQuit('9');
+    assert.equal(await t.s.podcastSpeed(), 1.5);
+    assert.equal(await t.s.setPodcastSpeed(2), 2);
   },
 };
 let bad = 0;

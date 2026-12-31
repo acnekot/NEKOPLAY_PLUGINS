@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.7.0
+// @version 2.8.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -29,7 +29,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -786,6 +786,65 @@ nk.register({
   },
   async suggest(q) { return [...new Set((((await apiVer('search/suggest/keyword/get', 'search/suggest/keyword', { s: q }, 'result')).result || {}).allMatch || []).map(a => a.keyword).filter(Boolean))]; },
   async hotSearch() { return ((await api('hotsearchlist/get', {}, 'data')).data || []).map(a => a.searchWord).filter(Boolean); },
+  /** 9.6.48 搜索框默认推荐词 */
+  async defaultSearchKeyword() {
+    const j = await apiVer('search/default/keyword/get/v2', 'search/defaultkeyword/get', {}, 'data');
+    const d = j.data || {};
+    return { show: d.showKeyword || d.realkeyword || '', keyword: d.realkeyword || d.showKeyword || '' };
+  },
+  /** 9.6.48 独立音质 / 版权权限预检（批量） */
+  async songPrivileges(ids) {
+    const list = (ids || []).map((x) => ({ id: Number(x) })).filter((x) => x.id > 0);
+    if (!list.length) return [];
+    const j = await api('song/enhance/privilege', { c: JSON.stringify(list) }, 'data');
+    return (j.data || []).map((p) => ({
+      id: String(p.id), fee: p.fee || 0, st: p.st || 0, maxbr: p.maxbr || 0,
+      playMaxLevel: p.playMaxLevel || '', downloadMaxLevel: p.downloadMaxLevel || '',
+      playable: (p.st || 0) >= 0 && p.fee !== 4,
+    }));
+  },
+  /** 9.6.48 独立歌词搜索 */
+  async searchLyric(q, page) {
+    const d = { s: q, limit: 30, offset: ((page || 1) - 1) * 30 };
+    try {
+      const j = await api('search/resource/lyric', d, 'data');
+      const items = ((j.data && j.data.resources) || (j.result && j.result.songs) || []);
+      return items.length ? fullSongs(items) : fullSongs((await searchRes(q, 1006, page)).songs);
+    } catch (e) {
+      return fullSongs((await searchRes(q, 1006, page)).songs);
+    }
+  },
+  /** 9.6.48 独立播客 / 声音列表搜索 */
+  async searchVoices(q, page) {
+    const d = { keyword: q, limit: 30, offset: ((page || 1) - 1) * 30 };
+    const j = await api('search/voicelist/get', d, 'data');
+    const list = ((j.data && j.data.resources) || (j.data && j.data.list) || []);
+    return list.map((x) => {
+      const b = x.baseInfo || x;
+      return { id: String(b.id || ''), name: b.name || '', cover: pic(b.coverUrl || b.picUrl), desc: b.description || b.rcmdText || '', count: b.programCount || 0 };
+    }).filter((x) => x.id);
+  },
+  /** 9.6.48 共享歌单：协作者、邀请、退出 */
+  async sharedPlaylistContributors(id) {
+    const j = await api('playlist/shared/contributors/get', { playlistId: id }, 'data');
+    return ((j.data && j.data.contributors) || j.data || []).map(userBrief);
+  },
+  async sharedPlaylistInvite(id, userIds) {
+    return api('playlist/shared/invite', { playlistId: id, userIds: JSON.stringify((userIds || []).map(Number)) }, WRITE);
+  },
+  async sharedPlaylistQuit(id) {
+    return api('playlist/shared/quit', { playlistId: id }, WRITE);
+  },
+  /** 9.6.48 播客播放倍速同步 */
+  async podcastSpeed() {
+    const j = await api('podcast/playback/speed/get', {}, 'data');
+    return Number((j.data && (j.data.speed || j.data.rate)) || 1);
+  },
+  async setPodcastSpeed(speed) {
+    const s = Math.max(0.5, Math.min(3, Number(speed) || 1));
+    await api('podcast/playback/speed/set', { speed: s }, WRITE);
+    return s;
+  },
   async details(ids) { return details(ids); },
   /** 只查一首：别的设备接着放时，用它确认这首还在 */
   async track(id) { return (await details([String(id)]))[0] || null; },
