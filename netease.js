@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.6.0
+// @version 2.7.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -29,16 +29,28 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
 const ENC_SEC_KEY = '1b217eb9ffc597dcfbaae9a3c0fd2d56f1fa7fdd06f386c789714b426cd102041d4c883ea4ea82439e1aa9d453326b835904a61fbfab07b1266ec5dbda413220e8fe269c0035d839f02187d83dd4803437bf0af13ead1eba669df755a143fbfdd1cb9c1ba709885fd4d388ae586dac2108c6cbeae6b25098afaa44cd6e82eed2';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 const EAPI_KEY = 'e82ckenh8dichen8', EAPI_SEP = '-36cd479b6b5-';
-// 模拟的手机客户端：这几项要互相对得上
-const APP = { os: 'android', appver: '9.0.50', versioncode: '9000050', osver: '14', mobilename: 'Pixel 8', channel: 'official' };
-const APP_UA = 'NeteaseMusic/9.0.50.240328181205(9000050);Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
+// 模拟的手机客户端：支持 9.6.48（新版）与 9.0.50（旧版）切换
+const APP_V1 = { os: 'android', appver: '9.0.50', versioncode: '9000050', osver: '14', mobilename: 'Pixel 8', channel: 'official' };
+const APP_UA_V1 = 'NeteaseMusic/9.0.50.240328181205(9000050);Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
+const APP_V2 = { os: 'android', appver: '9.6.48', versioncode: '9006048', osver: '14', mobilename: 'Pixel 8', channel: 'official' };
+const APP_UA_V2 = 'NeteaseMusic/9.6.48.261201120000(9006048);Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8 Build/AP1A.240305.019.A1)';
+const APP = APP_V2, APP_UA = APP_UA_V2;
+const API_VERS = [
+  { value: 'auto', label: '自动（优先新版 9.6.48）' },
+  { value: 'v2', label: '新版（9.6.48）' },
+  { value: 'v1', label: '旧版（兼容）' },
+];
+const apiVerMode = () => { const v = nk.store.get('apiVer'); return v === 'v2' || v === 'v1' ? v : 'auto'; };
+const setApiVerMode = (m) => nk.store.set('apiVer', m === 'v2' || m === 'v1' ? m : 'auto');
+const curApp = () => (apiVerMode() === 'v1' ? APP_V1 : APP_V2);
+const curAppUa = () => (apiVerMode() === 'v1' ? APP_UA_V1 : APP_UA_V2);
 const LEVELS = ['standard', 'higher', 'exhigh', 'lossless', 'hires'], TIERS = ['标准', '较高', '极高', '无损', 'Hi-Res'];
 const AUTH_KEYS = ['MUSIC_U', '__csrf', 'MUSIC_A_T', 'MUSIC_R_T', 'NMTID'];
 
@@ -68,7 +80,7 @@ function deviceId(ck, own) {
 /** 客户端接口（eapi）：手机 App 用的那一套，登录信息放在请求数据的 header 里 */
 function eapiReq(rel, data, ck, own, host) {
   const path = '/api/' + rel, now = Date.now();
-  const header = Object.assign({}, APP, {
+  const header = Object.assign({}, curApp(), {
     deviceId: deviceId(ck, own), buildver: String(now).slice(0, 10), resolution: '1920x1080', __csrf: cookieOf(ck, '__csrf'),
     requestId: now + '_' + String(Math.floor(Math.random() * 1000)).padStart(4, '0'),
   });
@@ -77,7 +89,7 @@ function eapiReq(rel, data, ck, own, host) {
   const plain = [path, text, nk.md5('nobody' + path + 'use' + text + 'md5forencrypt')].join(EAPI_SEP);
   return {
     url: (host ? 'https://' + host : 'https://interface.music.163.com') + '/eapi/' + rel, form: { params: b64hex(nk.aes({ data: plain, key: EAPI_KEY, mode: 'ecb' })) },
-    headers: { 'User-Agent': APP_UA, Cookie: Object.keys(header).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(header[k])).join('; ') },
+    headers: { 'User-Agent': curAppUa(), Cookie: Object.keys(header).map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(header[k])).join('; ') },
   };
 }
 /** 网页接口（weapi）：music.163.com 网页用的那一套 */
@@ -241,6 +253,19 @@ async function api(rel, data, o) {
   if (c === 301) throw new Error('请先登录网易云');
   if (c !== 200) throw new Error((j.message || j.msg || '接口错误') + '（' + c + '）');
   return j;
+}
+/** 新旧接口版本调度：auto 优先新版（9.6.48）并在失败时自动回退旧版；v2 / v1 可手动固定 */
+async function apiVer(v2Rel, v1Rel, data, o) {
+  const mode = apiVerMode();
+  if (mode === 'v1') return api(v1Rel, data, o);
+  if (mode === 'v2') return api(v2Rel, data, o);
+  try {
+    return await api(v2Rel, data, o);
+  } catch (e) {
+    if (e && e.code === 'permission') throw e;
+    nk.log('接口版本回退', pathKey(v2Rel) + ' → ' + pathKey(v1Rel), String((e && e.message) || e));
+    return api(v1Rel, data, o);
+  }
 }
 /** 改数据：WRITE 有公开的手机端写法；WRITE_WEB 只找到网页写法，自动时先走网页，免得点一次喜欢因为手机端不认而失败 */
 const WRITE = { write: true }, WRITE_WEB = { write: true, web: true }, APP_ONLY = { only: 'eapi' }, APP_WRITE = { only: 'eapi', write: true };
@@ -436,6 +461,9 @@ const TOGETHER = {
     commandType: d.commandType, progress: d.progress || 0, playStatus: d.playStatus, formerSongId: d.formerSongId || '-1', targetSongId: d.targetSongId, clientSeq: d.clientSeq }) }],
   list: (d) => ['sync/list/command/report', { roomId: d.roomId, playlistParam: JSON.stringify({
     commandType: 'REPLACE', version: [{ userId: d.userId, version: d.version }], anchorSongId: '', anchorPosition: -1, randomList: d.ids, displayList: d.ids }) }],
+  reconnect: (d) => ['restore/reconnect/info', { roomId: d.roomId }],
+  roomSongs: (d) => ['room/songs/list', { roomId: d.roomId }],
+  mutualFollows: (d) => ['mutual/follows/get/v2', { limit: d.limit || 50, offset: d.offset || 0 }],
 };
 /** 转发一个接口：{ ok, code, message, data, now }，now 是响应头里的服务器时间（毫秒，用来推算对方放到哪；拿不到是 0） */
 async function together(op, d) {
@@ -710,7 +738,7 @@ async function debugInfo() {
     .concat(g.rests().map((id) => '歇着 ' + id + ' ' + g.why(id) + ' 到 ' + clock(g.until(id))))
     .concat(g.log().map((x) => clock(x.at) + ' ' + x.key + ' ' + NAMES[x.from] + ' → ' + NAMES[x.to] + ' ' + WHY[x.why]));
   const from = await vipFrom();
-  return ['网易云 ' + VERSION].concat(part(loginLanes, ''), part(playLanes, VIP_FROM.find((x) => x.value === from).label + ' · '))
+  return ['网易云 ' + VERSION + ' · 接口版本 ' + API_VERS.find((x) => x.value === apiVerMode()).label].concat(part(loginLanes, ''), part(playLanes, VIP_FROM.find((x) => x.value === from).label + ' · '))
     .concat(from === 'own' ? ['单独登录的账号取歌时换没换接口，这里看不到'] : [])
     .concat((nk.store.get('streamLog') || []).map((x) => clock(x.at) + ' 取歌 要' + TIERS[x.want] + ' 给' + TIERS[x.at] + ' ' + x.kbps + 'kbps' + (x.has >= 0 ? ' 这首最高' + TIERS[x.has] : '') + ' fee=' + x.fee + ' ' + NAMES[x.ch])).join('\n');
 }
@@ -756,7 +784,7 @@ nk.register({
       default: return fullSongs((await searchRes(q, 1, page)).songs);
     }
   },
-  async suggest(q) { return [...new Set((((await api('search/suggest/keyword', { s: q }, 'result')).result || {}).allMatch || []).map(a => a.keyword).filter(Boolean))]; },
+  async suggest(q) { return [...new Set((((await apiVer('search/suggest/keyword/get', 'search/suggest/keyword', { s: q }, 'result')).result || {}).allMatch || []).map(a => a.keyword).filter(Boolean))]; },
   async hotSearch() { return ((await api('hotsearchlist/get', {}, 'data')).data || []).map(a => a.searchWord).filter(Boolean); },
   async details(ids) { return details(ids); },
   /** 只查一首：别的设备接着放时，用它确认这首还在 */
@@ -800,16 +828,16 @@ nk.register({
     return j.profile ? cardOf(j.profile) : [200, 301].includes(codeOf(j)) ? { status: 'relogin' } : null;
   },
   async lyric(id) {
-    const j = await api('song/lyric', { id, lv: -1, tv: -1, rv: -1, kv: -1, yv: -1, ytv: -1, _nmclfl: 1 }, { ok: (x) => !!(x.lrc || x.yrc || x.nolyric || x.uncollected) });
+    const j = await apiVer('song/lyric/v1', 'song/lyric', { id, lv: -1, tv: -1, rv: -1, kv: -1, yv: -1, ytv: -1, _nmclfl: 1 }, { ok: (x) => !!(x.lrc || x.yrc || x.nolyric || x.uncollected) });
     return { lrc: (j.lrc && j.lrc.lyric) || '', tr: (j.tlyric && j.tlyric.lyric) || null, yrc: (j.yrc && j.yrc.lyric) || null };
   },
 
   // ---------- 歌单 / 专辑 / 歌手 / 用户 ----------
   async playlist(id) {
-    const ids = ((await api('v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds || [];
+    const ids = ((await apiVer('playlist/v4/detail', 'v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds || [];
     return details(ids.map(x => String(x.id)));
   },
-  async playlistSubscribed(id) { return !!(((await api('v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).subscribed); },
+  async playlistSubscribed(id) { return !!(((await apiVer('playlist/v4/detail', 'v6/playlist/detail', { id, n: 0, s: 0 }, 'playlist')).playlist || {}).subscribed); },
   async album(id) {
     const j = await api('v1/album/' + id, {}, 'album');
     if (!j.album) throw new Error('没有找到这张专辑');
@@ -876,7 +904,7 @@ nk.register({
   },
   async fmTrash(id) { await api('radio/trash/add', { songId: id, alg: 'RT', time: 25 }, WRITE_WEB); },
   async toplists() {
-    let a; try { a = (await api('toplist', {}, 'list')).list; } catch (e) {}
+    let a; try { a = (await apiVer('toplist/detail/v2', 'toplist', {}, 'list')).list; } catch (e) {}
     if (!a) a = (await plainGet('/api/toplist')).list || [];
     return a.map(o => Object.assign(plOf(o), { desc: o.updateFrequency || '' }));
   },
@@ -915,7 +943,7 @@ nk.register({
     const d = ((await api('playmode/intelligence/list', { songId: id, type: 'fromPlayOne', playlistId, startMusicId: id, count: 1 }, 'data')).data || []).filter(o => o && o.songInfo);
     let isRec = (o) => o.recommended === true;
     if (d.length && !d.some(o => typeof o.recommended === 'boolean')) {
-      const ids = new Set(((((await api('v6/playlist/detail', { id: playlistId, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds) || []).map(x => String(x.id)));
+      const ids = new Set(((((await apiVer('playlist/v4/detail', 'v6/playlist/detail', { id: playlistId, n: 0, s: 0 }, 'playlist')).playlist || {}).trackIds) || []).map(x => String(x.id)));
       isRec = (o) => ids.size > 0 && String(o.songInfo.id) !== String(id) && !ids.has(String(o.songInfo.id));
     }
     return d.map(o => isRec(o) ? Object.assign(song(o.songInfo), { rec: true }) : song(o.songInfo));
@@ -951,7 +979,7 @@ nk.register({
     return { items: ((hot ? j.hotComments : j.comments) || []).map(commentOf), total: j.total || 0 };
   },
   async commentFloor(id, parent, cursor) {
-    const d = (await api('resource/comment/floor/get', { parentCommentId: parent, threadId: 'R_SO_4_' + id, time: cursor, limit: 20 }, 'data')).data || {};
+    const d = (await apiVer('v2/resource/comment/floor/get', 'resource/comment/floor/get', { parentCommentId: parent, threadId: 'R_SO_4_' + id, time: cursor, limit: 20 }, 'data')).data || {};
     const items = (d.comments || []).map(commentOf);
     return { items, next: d.hasMore ? (d.time || (items.length ? items[items.length - 1].time : -1)) : -1 };
   },
@@ -1254,7 +1282,7 @@ nk.register({
   },
   async hotRadios(offset) { return ((await api('djradio/hot/v1', { limit: 30, offset }, 'djRadios')).djRadios || []).map(o => ({ id: String(o.id), name: o.name, cover: pic(o.picUrl), desc: o.rcmdtext || o.category || '', count: o.programCount || 0 })); },
   async radioPrograms(rid) {
-    return ((await api('dj/program/byradio', { radioId: rid, limit: 100, offset: 0, asc: false }, 'programs')).programs || []).filter(o => o.mainSong).map(o => {
+    return ((await apiVer('v1/dj/program/byradio', 'dj/program/byradio', { radioId: rid, limit: 100, offset: 0, asc: false }, 'programs')).programs || []).filter(o => o.mainSong).map(o => {
       const t = song(o.mainSong);
       return Object.assign(t, { title: o.name || t.title, cover: pic(o.coverUrl) || t.cover, artist: (o.dj && o.dj.nickname) || t.artist, duration: o.duration || o.mainSong.duration || t.duration });
     });
@@ -1300,6 +1328,7 @@ nk.register({
   // ---------- 设置 ----------
   // 有自己的设置页时，设置 → 播放 里只留一个入口，选项都在那一页；没有系统密钥库的设备打不开那一页，选项就直接放在这里
   settings: hasVipSlot ? [{ section: 'play', key: 'accounts', type: 'action', title: '账号和接口', button: '管理', action: 'openPage' }] : [
+    { section: 'play', key: 'apiVer', type: 'select', title: '接口版本', default: 'auto', options: API_VERS },
     { section: 'play', key: 'transport', type: 'select', title: '登录账号接口', default: 'auto', options: LANES },
     { section: 'play', key: 'playTransport', type: 'select', title: '会员账号接口', default: 'auto', options: LANES },
     { section: 'play', key: 'lanes', type: 'action', title: '排查信息', button: '复制', action: 'copyInfo' },
@@ -1333,6 +1362,8 @@ nk.register({
       );
     }
     return { type: 'column', gap: 12, children: [
+      card('接口版本', { type: 'select', label: '版本', value: apiVerMode(), options: API_VERS, action: 'setApiVer' },
+        { type: 'text', text: apiVerMode() === 'auto' ? '优先走新版 9.6.48 接口，答得不对或连不上时自动回退旧版' : apiVerMode() === 'v2' ? '固定走新版 9.6.48 接口' : '固定走旧版兼容接口（9.0.50）', tone: 'sub', size: 13 }),
       card('登录账号', ...person(on ? cardIn('login') : null, !on ? '未登录' : dead ? '登录已失效，要重新登录' : '已登录', dead), ...lane(loginLanes, 'setTransport')),
       card('会员账号', ...who, ...lane(playLanes, 'setPlayTransport')),
       { type: 'row', gap: 8, children: [{ type: 'button', text: '复制排查信息', action: 'copyInfo' }] },
@@ -1341,6 +1372,7 @@ nk.register({
   async onAction(action, payload) {
     const v = (payload || {}).value;
     switch (action) {
+      case 'setApiVer': setApiVerMode(v); return { refresh: true };
       case 'setTransport': loginLanes.setMode(v); return { refresh: true };
       case 'setPlayTransport': playLanes.setMode(v); return { refresh: true };
       // 切回沿用时，单独登录过的先留着，换回来不用重新扫码

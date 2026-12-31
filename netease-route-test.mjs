@@ -60,25 +60,26 @@ const ok = (o) => ({ code: 200, ...o }), cmt = { commentId: 1, user, content: '�
 /** 两条接口共用的假网易云：路径 → 返回（客户端和网页后面是同一批数据） */
 const SERVER = {
   'cloudsearch/pc': ({ data }) => ok({ result: { songs: [song], albums: [{ id: 7, name: '专' }], artists: [{ id: 6, name: '人' }], playlists: [list], userprofiles: [user] }[data.type] || { songs: [song], albums: [{ id: 7, name: '专' }], artists: [{ id: 6, name: '人' }], playlists: [list], userprofiles: [user] } }),
-  'search/suggest/keyword': ok({ result: { allMatch: [{ keyword: '歌' }] } }), 'hotsearchlist/get': ok({ data: [{ searchWord: '热' }] }), 'v3/song/detail': ok({ songs: [song] }),
+  'search/suggest/keyword': ok({ result: { allMatch: [{ keyword: '歌' }] } }), 'search/suggest/keyword/get': ok({ result: { allMatch: [{ keyword: '歌' }] } }), 'hotsearchlist/get': ok({ data: [{ searchWord: '热' }] }), 'v3/song/detail': ok({ songs: [song] }),
   'song/enhance/player/url/v1': ({ data }) => ok({ data: [{ id: 5, url: 'http://m1.music.126.net/x.flac', type: 'FLAC', br: 999000, level: data.level, fee: 0 }] }),
-  'song/lyric': ok({ lrc: { lyric: '[00:01]词' }, yrc: { lyric: '[1,2](1,2,0)词' } }), 'v6/playlist/detail': ok({ playlist: { ...list, subscribed: true, description: '介绍' } }),
+  'song/lyric': ok({ lrc: { lyric: '[00:01]词' }, yrc: { lyric: '[1,2](1,2,0)词' } }), 'song/lyric/v1': ok({ lrc: { lyric: '[00:01]词' }, yrc: { lyric: '[1,2](1,2,0)词' } }),
+  'v6/playlist/detail': ok({ playlist: { ...list, subscribed: true, description: '介绍' } }), 'playlist/v4/detail': ok({ playlist: { ...list, subscribed: true, description: '介绍' } }),
   'v1/album/7': ok({ album: { id: 7, name: '专', picUrl: 'http://p1.music.126.net/a.jpg' }, songs: [song] }), 'v1/artist/6': ok({ artist: { id: 6, name: '人' }, hotSongs: [song] }), 'artist/albums/6': ok({ hotAlbums: [{ id: 7, name: '专' }], more: false }),
   'v1/user/detail/1001': ok({ profile: user, level: 9 }), 'user/getfollows/1001': ok({ follow: [user], more: true }), 'user/getfolloweds': ok({ followeds: [user] }), 'user/getfolloweds/1001': ok({ followeds: [user] }), 'user/playlist': ok({ playlist: [list] }),
-  'v3/discovery/recommend/songs': ok({ data: { dailySongs: [song] } }), 'v1/radio/get': ok({ data: [song] }), toplist: ok({ list: [list] }), 'personalized/playlist': ok({ result: [list] }),
+  'v3/discovery/recommend/songs': ok({ data: { dailySongs: [song] } }), 'v1/radio/get': ok({ data: [song] }), toplist: ok({ list: [list] }), 'toplist/detail/v2': ok({ list: [list] }), 'personalized/playlist': ok({ result: [list] }),
   'playlist/catalogue': ok({ sub: [{ name: '华语', hot: true }] }), 'playlist/list': ok({ playlists: [list], more: true }), 'album/new': ok({ albums: [{ id: 7, name: '专' }] }), 'v1/discovery/new/songs': ok({ data: [song] }),
   'discovery/recommend/songs/history/recent': ok({ data: { dates: ['2026-12-26'] } }), 'discovery/recommend/songs/history/detail': ok({ data: { songs: [song] } }),
   'homepage/daily/song/config/get': ok({ data: { categorys: [{ categoryId: 1, categoryName: '曲风', tagVOList: [{ tagId: 2, tagName: '流行' }] }] } }), 'homepage/category/daily/song/list': ok({ data: { dailySongs: [song] } }), 'homepage/daily/song/tag/save': ok({ data: {} }),
   'playmode/intelligence/list': ok({ data: [{ songInfo: song, recommended: true }] }), 'v1/discovery/simiSong': ok({ songs: [song] }), 'discovery/simiArtist': ok({ artists: [{ id: 6, name: '人' }] }), 'discovery/simiPlaylist': ok({ playlists: [list] }),
   'song/play/about/block/page': ok({ data: { blocks: [{ code: 'SONG_PLAY_ABOUT_SONG_BASIC', creatives: [{ uiElement: { mainTitle: { title: '曲风' }, textLinks: [{ text: '流行' }] } }] }] } }),
-  'v2/resource/comments': ok({ data: { comments: [cmt], totalCount: 3 } }), 'resource/comment/floor/get': ok({ data: { comments: [cmt], hasMore: false } }),
+  'v2/resource/comments': ok({ data: { comments: [cmt], totalCount: 3 } }), 'resource/comment/floor/get': ok({ data: { comments: [cmt], hasMore: false } }), 'v2/resource/comment/floor/get': ok({ data: { comments: [cmt], hasMore: false } }),
   'v1/comment/like': ok(), 'resource/comments/add': ok(), 'resource/comments/reply': ok(), 'w/nuser/account/get': ok({ profile: user, account: { vipType: 11 } }), 'user/profile/update': ok(), 'user/avatar/upload/v1': ok(),
   'nos/token/alloc': ok({ result: { objectKey: 'k', token: 't', docId: 'd1', resourceId: 'r1' } }), 'nosup-hz1.127.net/yyimgs/k': ok(), 'music-vip-membership/client/vip/info': ok({ data: { redVipLevel: 7, associator: { expireTime: 4e12 } } }),
   'radio/like': ok(), 'radio/trash/add': ok(), 'playlist/create': ok({ id: 9 }), 'playlist/remove': ok(), 'playlist/manipulate/tracks': ok(), 'playlist/update/name': ok(), 'playlist/desc/update': ok(), 'playlist/cover/update': ok(),
   'playlist/subscribe': ok(), 'artist/sub': ok(), 'user/follow/1001': ok(), 'album/sub': ok(), 'album/sublist': ok({ data: [{ id: 7, name: '专' }] }), 'artist/sublist': ok({ data: [{ id: 6, name: '人' }] }),
   'v1/play/record': ok({ weekData: [{ song, playCount: 3 }], allData: [{ song, playCount: 9 }] }), 'point/dailyTask': ok({ point: 3 }), 'feedback/weblog': ok(), 'v1/cloud/get': ok({ data: [{ simpleSong: song }], hasMore: false }), 'play-record/song/list': ok({ data: { list: [{ data: song, playTime: 1 }] } }),
   'artist/mvs': ok({ mvs: [{ id: 8, name: 'MV' }] }), 'personalized/mv': ok({ result: [{ id: 8, name: 'MV' }] }), 'mv/toplist': ok({ data: [{ id: 8, name: 'MV' }] }), 'song/enhance/play/mv/url': ok({ data: { url: 'http://v/x.mp4' } }),
-  'djradio/hot/v1': ok({ djRadios: [{ id: 3, name: '台' }] }), 'dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'msg/private/users': ok({ msgs: [] }), 'msg/private/history': ok({ msgs: [] }), 'msg/recentcontact/get': ok({ data: { follow: [] } }),
+  'djradio/hot/v1': ok({ djRadios: [{ id: 3, name: '台' }] }), 'dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'v1/dj/program/byradio': ok({ programs: [{ name: '期', mainSong: song }] }), 'msg/private/users': ok({ msgs: [] }), 'msg/private/history': ok({ msgs: [] }), 'msg/recentcontact/get': ok({ data: { follow: [] } }),
   'cloudvideo/playurl': ok({ urls: [{ url: 'http://v.126.net/x.mp4' }] }),
 };
 /** 读数据的功能，自动时都先走客户端接口 */
@@ -161,7 +162,7 @@ const tests = {
   },
   async '风控：换另一条，只有这个路径歇着；三个路径都被拦才整条歇；两条都拦就先不发'() {
     const only = (ch, good) => (r) => (r.ch === ch ? risk : good);
-    const t = load({ ...SERVER, 'v1/album/7': only('eapi', SERVER['v1/album/7']), toplist: only('eapi', SERVER.toplist), 'personalized/mv': only('eapi', SERVER['personalized/mv']) });
+    const t = load({ ...SERVER, 'v1/album/7': only('eapi', SERVER['v1/album/7']), toplist: only('eapi', SERVER.toplist), 'toplist/detail/v2': only('eapi', SERVER['toplist/detail/v2']), 'personalized/mv': only('eapi', SERVER['personalized/mv']) });
     await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi']);
     await t.s.artist('6'); assert.deepEqual(t.chs(), ['eapi'], '别的功能照走客户端');
     await t.s.toplists(); await t.s.recMvs(); t.chs(); await t.s.artist('6'); assert.deepEqual(t.chs(), ['weapi']);
@@ -351,12 +352,13 @@ const tests = {
   },
   async '设置：设置 → 播放 只留一个入口，选项都在插件自己那一页；没有密钥库的设备直接放在设置里'() {
     const t = load(SERVER), keys = (x) => plain(x.s.settings.map((y) => y.key)); assert.deepEqual(keys(t), ['accounts']); assert.deepEqual(plain(await t.s.onAction('openPage')), { open: 'plugin:netease' });
-    const cards = plain(await t.s.render()).children.filter((x) => x.type === 'card'); assert.deepEqual(cards.map((x) => x.children[0].text), ['登录账号', '会员账号']);
+    const cards = plain(await t.s.render()).children.filter((x) => x.type === 'card'); assert.deepEqual(cards.map((x) => x.children[0].text), ['接口版本', '登录账号', '会员账号']);
     const pick = (x) => x.children.filter((y) => y.type === 'select').map((y) => [y.label, y.value, y.options.map((o) => o.label).join('/')]);
-    assert.deepEqual(pick(cards[0]), [['接口', 'auto', '自动/客户端接口/网页接口']]); assert.deepEqual(pick(cards[1]), [['账号', 'login', '沿用登录账号/单独登录'], ['接口', 'auto', '自动/客户端接口/网页接口']]);
+    assert.deepEqual(pick(cards[0]), [['版本', 'auto', '自动（优先新版 9.6.48）/新版（9.6.48）/旧版（兼容）']]);
+    assert.deepEqual(pick(cards[1]), [['接口', 'auto', '自动/客户端接口/网页接口']]); assert.deepEqual(pick(cards[2]), [['账号', 'login', '沿用登录账号/单独登录'], ['接口', 'auto', '自动/客户端接口/网页接口']]);
     await t.s.onAction('setTransport', { value: '乱写' }); assert.equal(t.kv.transport, 'auto');
     assert.deepEqual(plain(await t.s.onAction('vipSignIn')), { auth: { op: 'open', slot: 'vip', mode: 'qr' } }); await t.s.onAction('setVipFrom', { value: 'own' }); assert.match(JSON.stringify(await t.s.render()), /扫码登录/);
-    const old = load(SERVER, { slot: false }); assert.deepEqual(keys(old), ['transport', 'playTransport', 'lanes']); assert.ok(!/试听/.test(JSON.stringify([old.s.settings, await t.s.render()])), '试听片段没有开关'); assert.ok(old.s.settings.every((x) => !x.desc), '设置项只放标题'); assert.ok(!/扫码登录|沿用/.test(JSON.stringify(await old.s.render())));
+    const old = load(SERVER, { slot: false }); assert.deepEqual(keys(old), ['apiVer', 'transport', 'playTransport', 'lanes']); assert.ok(!/试听/.test(JSON.stringify([old.s.settings, await t.s.render()])), '试听片段没有开关'); assert.ok(old.s.settings.every((x) => !x.desc), '设置项只放标题'); assert.ok(!/扫码登录|沿用/.test(JSON.stringify(await old.s.render())));
     assert.equal((await load({ ...SERVER, 'song/enhance/player/url/v1': ok({ data: [{ url: null, fee: 1 }] }) }, { slot: false }).s.stream('5', 0)).restriction, undefined);
     const ecb = load(SERVER, { ecb: false }); assert.equal((await ecb.s.album('7')).album.name, '专'); assert.deepEqual(ecb.chs(), ['weapi'], '本体加不了客户端接口的密，就走网页');
   },
@@ -386,6 +388,20 @@ const tests = {
       const w = load(SERVER, { src: BETA, extra: { bus } }); w.down.add('eapi'); await w.s[fn](...args).catch(() => {});
       const sent = w.log.filter((l) => !/^(nos|nosup|w\/nuser)/.test(l.path)); assert.equal(sent.length, 1, fn + ' 只发一次：' + sent.map((l) => l.ch + ' ' + l.path));
     }
+  },
+  async '接口版本：可选 v2 / v1，自动优先新版 9.6.48 并失败回退旧版'() {
+    const v2 = load(SERVER, { store: { apiVer: 'v2' } });
+    await v2.s.lyric('5');
+    assert.equal(v2.log.at(-1).path, 'song/lyric/v1');
+    assert.equal(v2.log.at(-1).data.header.appver, '9.6.48');
+    const v1 = load(SERVER, { store: { apiVer: 'v1' } });
+    await v1.s.lyric('5');
+    assert.equal(v1.log.at(-1).path, 'song/lyric');
+    assert.equal(v1.log.at(-1).data.header.appver, '9.0.50');
+    const auto = load({ ...SERVER, 'song/lyric/v1': () => ({ code: 404, message: 'not found' }) }, { store: { apiVer: 'auto' } });
+    const lrc = await auto.s.lyric('5');
+    assert.equal(lrc.lrc, '[00:01]词');
+    assert.ok(auto.log.some((l) => l.path === 'song/lyric/v1') && auto.log.some((l) => l.path === 'song/lyric'));
   },
 };
 let bad = 0;

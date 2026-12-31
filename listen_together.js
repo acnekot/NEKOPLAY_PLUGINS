@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.8.0
+// @version 0.8.1
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot@2, player.queues@4, player.matchTrack, events.on, settings.labs, net.session, messages.compose, nodes.page, nodes.queue, nodes.bubble, ui.float
@@ -31,7 +31,7 @@ if (!nk.host.has || !['bus', 'player.queues@4', 'player.matchTrack', 'nodes.page
 // 两种房间各写一段，互不引用：「网易云房间」只管 room，「自建房间」只管 self。
 // 同时只会在一个房间里，共用一份播放队列；换房间、离开、画界面这些两边都要经过的放在「两种房间共用」和「界面」两段。
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
 /** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
@@ -510,12 +510,20 @@ async function songs(ids) {
   return l.map((t) => Object.assign({}, t, { id: via === SOURCES[0] ? String(t.id) : '@' + via + ':' + t.id, source: via }));
 }
 
+/** 刚切歌不久时，在开头这段范围内从 0 开始放，避免轮询/缓冲延迟把开头吞掉 */
+const INTRO_POS = 1000, INTRO_KEEP = 1200;
+function startPos(cmd, dur) {
+  const p = targetPos(cmd, dur);
+  if (p < 0) return 0;
+  return cmd.playing && cmd.progress < INTRO_POS && p < INTRO_KEEP ? 0 : p;
+}
+
 /** 把本机带到指令说的状态：放哪首、放还是停、放到哪 */
 async function apply(r, cmd) {
   if (!cmd.at) cmd.at = Date.now() + r.skew;
   r.quiet = Infinity;   // 这段时间里播放器的变化是自己弄的
   try {
-    let s = full();
+    let s = full(), reloaded = false;
     if (songKey(s.track) !== cmd.songId || (!s.ready && !s.loading && !s.playing)) {
       let i = s.queue.findIndex((t) => songKey(t) === cmd.songId);
       if (i < 0) {
@@ -525,19 +533,22 @@ async function apply(r, cmd) {
         s = full(); i = s.queue.findIndex((x) => songKey(x) === cmd.songId);
         if (i < 0) return missing(r, cmd, '没能把' + title(t) + '加进播放列表');
       }
-      const t = s.queue[i], pos = Math.max(0, targetPos(cmd, t.duration));
+      const t = s.queue[i], pos = startPos(cmd, t.duration);
       const res = cmd.playing ? await run({ op: 'playItem', item: s.items[i], position: Math.round(pos), wait: true })
         : await run({ op: 'replace', tracks: s.queue, index: i, position: Math.round(pos), play: false, wait: true });
       if (room !== r) return;
       if (!res.ok && res.reason === 'superseded') return;
       if (!res.ok) return missing(r, cmd, title(t) + '本机放不了（可能要会员或没有版权），等对方换下一首');
+      reloaded = true;
+      r.seekAt = Date.now();
       r.sentRev = full().queueRev;
       s = lite();
     }
     r.fail = ''; r.failId = '';
     const pos = targetPos(cmd, s.duration);
     if (!cmd.playing && (s.playing || s.loading)) await run({ op: 'pause' });
-    if (pos >= 0 && Math.abs(lite().position - pos) > DRIFT_CMD) { r.seekAt = Date.now(); await run({ op: 'seek', position: Math.round(targetPos(cmd, s.duration)) }); }
+    // 刚加载完的新歌不再立刻补一次 seek，避免刚出声就被拉走吞掉开头
+    if (!reloaded && pos >= 0 && Math.abs(lite().position - pos) > DRIFT_CMD) { r.seekAt = Date.now(); await run({ op: 'seek', position: Math.round(targetPos(cmd, s.duration)) }); }
     if (cmd.playing && !s.playing && !s.loading) await run({ op: 'play' });
     syncLast(r, cmd.songId, cmd.playing);
   } finally { r.quiet = Date.now() + 400; }
@@ -562,10 +573,11 @@ async function setList(r, ids, cmd) {
       const i = cmd ? tracks.findIndex((t) => songKey(t) === cmd.songId) : 0;
       const idx = Math.max(0, i);
       const go = !!cmd && i >= 0 && cmd.playing;
-      const pos = cmd && i >= 0 ? Math.max(0, targetPos(cmd, tracks[i].duration)) : 0;
+      const pos = cmd && i >= 0 ? startPos(cmd, tracks[i].duration) : 0;
       const res = await run({ op: 'replace', tracks, index: idx, position: Math.round(pos), mode: 'loop_all', play: go, wait: true });
       if (room !== r) return;
       r.joined = true;
+      r.seekAt = Date.now();
       r.sentRev = full().queueRev;
       r.sent = new Set(ids);
       if (cmd && i >= 0 && !res.ok && res.reason !== 'superseded') {
@@ -1152,21 +1164,24 @@ async function align(S) {
     if (s.ended && off < 5000) return;   // 本机这版短一点，先放完了，等下一首
     const ahead = off + (w.wait || 0);
     if (ahead > 40 && ahead < 8000) return later(S, ahead);
-    if (Math.abs(ahead) > TOL_FRESH) { await drive(S, { op: 'seek', position: Math.round(w.pos + (w.wait ? 0 : S.lag)) }); if (w.wait) return later(S, w.wait); }
+    // 刚从头开始放时不叠加 S.lag，避免把歌曲第一拍直接跳过
+    const lag = w.wait || w.pos < 1000 ? 0 : S.lag;
+    if (Math.abs(ahead) > TOL_FRESH) { await drive(S, { op: 'seek', position: Math.round(w.pos + lag) }); if (w.wait) return later(S, w.wait); }
     S.run = true; S.startAt = Date.now(); await drive(S, { op: 'play' }); S.quiet = Date.now() + 1200; return;
   }
   S.run = true;
   // 换歌的空档、说好一会儿再开始的：停下等。对时差了一点（房间那边的时刻看着像还没到）不算，接着放
   const early = w.wait || 0;
   if (early && (!w.pos || early > 1500)) { await quiet(); await drive(S, { op: 'seek', position: Math.round(w.pos) }); return later(S, early); }
-  // 都在放：差得多才拉回来，太频繁会卡。快照里的进度平均旧 0.1 秒
+  // 都在放：差得多才拉回来，太频繁会卡。快照里的进度平均旧 0.1 秒；起播前 2.5 秒不强拉，避免吞掉开头
   const now = Date.now(), drift = off + early + 100, fresh = S.fixes === 0 && now - S.startAt < 6000;
   S.drift = Math.round(drift);
-  if (now - S.startAt < 1500 || now - S.fixAt < (fresh ? 0 : FIX_GAP) || Math.abs(drift) <= (fresh ? TOL_FRESH : S.fixes > 3 ? TOL * 2 : TOL)) return;
+  if (now - S.startAt < 2500 || now - S.fixAt < (fresh ? 0 : FIX_GAP) || Math.abs(drift) <= (fresh ? TOL_FRESH : S.fixes > 3 ? TOL * 2 : TOL)) return;
   // 每次拖进度都会慢一点：慢了多少记着，下次多拖一点
   if (S.fixes > 0 && Math.abs(drift) < 3000) S.lag = Math.max(0, Math.min(2500, S.lag - drift / 2));
   S.fixAt = now; S.fixes++; jot('对齐 ' + S.drift);
-  await drive(S, { op: 'seek', position: Math.round(Math.max(0, w.pos - early + S.lag)) }); S.quiet = Date.now() + 1200;
+  const fixLag = w.pos < 1000 ? 0 : S.lag;
+  await drive(S, { op: 'seek', position: Math.round(Math.max(0, w.pos - early + fixLag)) }); S.quiet = Date.now() + 1200;
 }
 async function wakeSelf(S, e) {
   jot(e.type === 'network' ? '网络 ' + (e.online ? e.kind : e.blocked ? '被系统断开' : '断开') : e.type === 'foreground' ? '回到前台' : '进后台');
