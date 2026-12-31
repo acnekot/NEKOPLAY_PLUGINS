@@ -18,6 +18,8 @@ https://cdn.jsdelivr.net/gh/acnekot/NEKOPLAY_PLUGINS@main/index.json
 
 ## 插件开发与更新规范
 
+用 AI 写插件时，先让它读 [AGENTS.md](AGENTS.md)。
+
 1. 每个插件为根目录下的单个 `.js` 文件，文件头需包含元信息注释：
    - `// @id <唯一标识>`
    - `// @name <显示名称>`
