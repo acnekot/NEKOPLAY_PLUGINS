@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.8.0
+// @version 2.8.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -29,7 +29,7 @@
 // 默认模拟手机客户端（eapi），不行时换网页接口（weapi），见「走哪条接口」。为了兼容老数据，网易云的 id 在本体里不加插件前缀。
 // 原来的网易云音乐 Beta（netease_beta）已经并进这里。
 
-const VERSION = '2.8.0';
+const VERSION = '2.8.1';
 const NONCE = '0CoJUm6Qyw8W8jud', IV = '0102030405060708';
 // 固定会话密钥：encSecKey 只要和 AES 密钥配套即可，省掉每次的 RSA 运算
 const SEC_KEY = 'nK7qPz3Wm9XvL2tR';
@@ -125,8 +125,8 @@ async function send(ch, rel, data, o) {
 // 换过之后要歇一阵再回去试，越试不通歇得越久；被风控拦下的，歇够之前不再发。
 const NAMES = { eapi: '客户端接口', weapi: '网页接口' };
 const WHY = { net: '没连上', page: '返回的不是数据', risk: '被风控拦截', reply: '返回不对', low: '给的音质偏低' };
-/** 歇多久（分钟）：第一次、最多 */
-const REST = { net: [2, 30], page: [2, 30], risk: [2, 30], reply: [60, 1440], low: [60, 1440] };
+/** 歇多久（分钟）：第一次、最多（避免短暂波动或代理切换导致长久拉黑） */
+const REST = { net: [1, 10], page: [1, 10], risk: [2, 15], reply: [5, 60], low: [10, 60] };
 const codeOf = (j) => Number(j.code === undefined ? 200 : j.code);
 const isRisk = (c) => c === -460 || c === -462;
 const riskError = (c) => Object.assign(new Error('被网易云风控拦截' + (c ? '（' + c + '）' : '') + '，稍后再试'), { why: 'risk' });

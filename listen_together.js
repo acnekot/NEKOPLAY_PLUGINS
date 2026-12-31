@@ -3,7 +3,7 @@
 // @name:en Listen Together
 // @name:ja 一緒に聴く
 // @type feature
-// @version 0.8.1
+// @version 0.8.2
 // @api 4
 // @minHost 0.8.0
 // @requires bus, player.execute, player.snapshot@2, player.queues@4, player.matchTrack, events.on, settings.labs, net.session, messages.compose, nodes.page, nodes.queue, nodes.bubble, ui.float
@@ -31,12 +31,14 @@ if (!nk.host.has || !['bus', 'player.queues@4', 'player.matchTrack', 'nodes.page
 // 两种房间各写一段，互不引用：「网易云房间」只管 room，「自建房间」只管 self。
 // 同时只会在一个房间里，共用一份播放队列；换房间、离开、画界面这些两边都要经过的放在「两种房间共用」和「界面」两段。
 
-const VERSION = '0.8.1';
+const VERSION = '0.8.2';
 /** 能转发一起听接口的音源插件；都登录了时用正在放的歌所属的那个 */
 const SOURCES = ['netease', 'netease_beta'];
-/** 房间列表最多同步多少首：长列表只发当前这首附近的一段 */
+/** 房间列表最多同步多少首：自建中转服务上限 500，网易云房间放宽到 2000 */
 const LIST_MAX = 500;
 const LIST_BEFORE = 100;
+const LIST_MAX_NCM = 2000;
+const LIST_BEFORE_NCM = 200;
 /** 多久做一次（毫秒）：双方同级，拉房间状态、报平安；停了一分钟以上就放慢 */
 const PULL = 3000, BEAT = 15000, IDLE_X = 3, IDLE_AFTER = 60000;
 /** 一次请求最多等多久；掉线后最多隔多久再试一次；连着失败几次才算掉线（前面只算连接中） */
@@ -421,9 +423,9 @@ async function beat(r) {
 function windowOf(s) {
   const all = []; let at = 0;
   s.queue.forEach((t, i) => { const id = songKey(t); if (!id) return; if (i <= s.index) at = all.length; all.push(id); });
-  if (all.length <= LIST_MAX) return all;
-  const from = Math.min(Math.max(0, at - LIST_BEFORE), all.length - LIST_MAX);
-  return all.slice(from, from + LIST_MAX);
+  if (all.length <= LIST_MAX_NCM) return all;
+  const from = Math.min(Math.max(0, at - LIST_BEFORE_NCM), all.length - LIST_MAX_NCM);
+  return all.slice(from, from + LIST_MAX_NCM);
 }
 const expected = (x) => (x.playing ? x.pos + (Date.now() - x.at) : x.pos);
 

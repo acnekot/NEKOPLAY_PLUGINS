@@ -342,8 +342,8 @@ tests['放本地歌时告诉对方暂停；长列表只发一段'] = async () =>
   const { clock, server, A } = await setup('nested', { join: false });
   A.player.put([track(500), track('local:9', 'local')], 1); A.player.load(1, true); await clock.run(3000);
   assert.equal(server.commands().at(-1).commandType, 'PAUSE'); assert.match(A.text(), /不是网易云的歌/);
-  A.player.put(Array.from({ length: 700 }, (_, i) => track(500 + i)), 300); A.player.load(300, true); await clock.run(4000);
-  assert.equal(server.room.list.length, 500); assert.ok(server.room.list.includes('800')); assert.doesNotMatch(A.text(), /不是网易云的歌/);
+  A.player.put(Array.from({ length: 2200 }, (_, i) => track(500 + i)), 300); A.player.load(300, true); await clock.run(4000);
+  assert.equal(server.room.list.length, 2000); assert.ok(server.room.list.includes('800')); assert.doesNotMatch(A.text(), /不是网易云的歌/);
 };
 
 tests['退出后回到自己原来的列表和位置；停用插件时结束房间'] = async () => {

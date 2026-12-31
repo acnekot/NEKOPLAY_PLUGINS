@@ -154,9 +154,9 @@ const tests = {
     await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
     await t.s.album('7'); await t.s.toplists(); assert.deepEqual(t.chs(), ['weapi', 'weapi'], '别的功能也不再去碰断了的');
     assert.match(JSON.stringify(await t.s.render()), /现在走网页接口，客户端接口刚才没连上/); await new Promise((r) => setTimeout(r, 5)); t.chs();
-    t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
-    t.wait(2.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi'], '第二次歇得更久');
-    t.wait(2.1); t.down.clear(); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '好了就回到客户端');
+    t.wait(1.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi', 'weapi']);
+    t.wait(1.1); await t.s.album('7'); assert.deepEqual(t.chs(), ['weapi'], '第二次歇得更久');
+    t.wait(1.1); t.down.clear(); await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '好了就回到客户端');
     assert.ok(!/网页接口，/.test(JSON.stringify(await t.s.render()))); assert.equal(Object.keys(t.kv.route).length, 0);
   },
   async '一起发的请求一起失败，只算一次'() {
@@ -238,7 +238,7 @@ const tests = {
     r = await t.s.stream('5', 3); assert.equal(r.level, 'lossless'); assert.deepEqual(t.chs(), ['weapi'], '之后先走给得好的，不多发');
     await t.s.album('7'); assert.deepEqual(t.chs(), ['eapi'], '别的功能照走客户端');
     await t.s.onAction('copyInfo'); assert.match(t.nk.copied, /客户端接口 → 网页接口 给的音质偏低/); assert.match(t.nk.copied, /取歌 要无损 给无损 999kbps fee=0 网页接口/);
-    t.wait(61); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['eapi', 'weapi'], '过一小时再回客户端看看'); t.wait(61); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['weapi'], '还是低就歇得更久');
+    t.wait(11); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['eapi', 'weapi'], '过一会再回客户端看看'); t.wait(11); await t.s.stream('5', 3); assert.deepEqual(t.chs(), ['weapi'], '还是低就歇得更久');
     // 写着无损、给的却是 MP3，也算低
     const lie = load({ ...SERVER, [path]: (x) => (x.ch === 'eapi' ? give('lossless', 128000) : lossless) }); assert.equal((await lie.s.stream('5', 3)).ext, 'flac');
     const both = load({ ...SERVER, [path]: give('lossless', 128000) }); assert.equal((await both.s.stream('5', 3)).level, 'standard', '显示和缓存按实际给的档位');

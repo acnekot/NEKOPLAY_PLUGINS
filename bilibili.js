@@ -3,7 +3,7 @@
 // @name:en Bilibili
 // @name:ja ビリビリ
 // @type source
-// @version 1.7.0
+// @version 1.8.1
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -392,6 +392,23 @@ nk.register({
     return { error: '该视频没有可用的音频流' };
   },
 
+  /** 获取 B 站视频直链（MP4 音视频合流，供宿主「看视频」/ MV 播放器直接播放） */
+  async mvUrl(id) {
+    let { bvid, cid } = splitId(id);
+    if (!cid) {
+      const pl = await biliGet('https://api.bilibili.com/x/player/pagelist', { bvid }, false);
+      if (!pl || pl.code !== 0 || !pl.data || !pl.data.length) throw new Error((pl && pl.message) || '未找到该视频的分P信息');
+      cid = pl.data[0].cid;
+    }
+    for (const qn of [64, 32, 16]) {
+      const j = await biliGet('https://api.bilibili.com/x/player/wbi/playurl', { bvid, cid, qn, fnval: 1, fnver: 0, platform: 'html5', high_quality: 1 }, true);
+      const d = j && j.code === 0 && j.data && j.data.durl && j.data.durl[0];
+      const u = d && (d.url || (d.backup_url && d.backup_url[0]));
+      if (u) return u;
+    }
+    throw new Error('拿不到 B 站视频地址');
+  },
+
   async lyric(id) {
     let { bvid, cid } = splitId(id);
     if (!cid) {
@@ -504,8 +521,8 @@ nk.register({
     const info = (infoRes && infoRes.code === 0 && infoRes.data) || {};
     const all = [];
     let total = 0;
-    // 分页拉取 UP 主投稿（每页 50 条，最多拉 6 页共 300 条）
-    for (let pn = 1; pn <= 6; pn++) {
+    // 分页拉取 UP 主投稿（每页 50 条，最多拉 40 页共 2000 条，拉完自动停）
+    for (let pn = 1; pn <= 40; pn++) {
       const arcRes = await biliGet('https://api.bilibili.com/x/space/wbi/arc/search', { mid, pn, ps: 50, order: 'pubdate' }, true).catch(() => null);
       if (!arcRes || arcRes.code !== 0 || !arcRes.data) break;
       const vlist = (arcRes.data.list && arcRes.data.list.vlist) || [];
