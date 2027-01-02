@@ -3,7 +3,7 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.13.1
+// @version 1.14.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 接口说明见本体仓库 docs/plugin-api.md。协议笔记见本体仓库 docs/qq-protocol.md（只记事实，不含第三方代码）。
 // 登录后才有的功能是照公开资料里的接口事实写的，没有用真账号核对过：返回对不上时按「没有」处理或报错，不编数据。
 
-const VERSION = '1.13.1';
+const VERSION = '1.14.0';
 const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg', GATE_SIGNED = 'https://u.y.qq.com/cgi-bin/musics.fcg';
 const CDN = 'https://isure.stream.qqmusic.qq.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -127,16 +127,22 @@ function okRet(d, what) {
   return d;
 }
 
-// 歌曲 mid → 文件信息 / 试听 mid / 是否会员歌 / 数字 id；歌单分类、评论 CmId 与自建歌单 dirId 缓存
+// 歌曲 mid → 文件信息 / 试听 mid / 是否会员歌 / 数字 id；歌单分类、评论 CmId 与自建歌单 dirId 缓存（限制上限防长会话内存增长）
+function capPut(obj, k, v, max) {
+  if (Object.prototype.hasOwnProperty.call(obj, k)) delete obj[k];
+  obj[k] = v;
+  const keys = Object.keys(obj);
+  if (keys.length > (max || 2000)) delete obj[keys[0]];
+}
 const files = {}, trials = {}, vip = {}, ids = {}, types = {}, alIds = {}, myDirIds = {}, catIds = {}, cmIds = {}, cmSeq = {}, totals = {};
 function song(s0) {
   const s = s0.songInfo || s0;
   const mid = s.mid || s.songmid;
-  if (s.file) files[mid] = s.file;
-  if (s.id) { ids[mid] = s.id; types[mid] = Number(s.type) || 0; }
-  if (s.vs && s.vs[0]) trials[mid] = s.vs[0];
+  if (s.file) capPut(files, mid, s.file);
+  if (s.id) { capPut(ids, mid, s.id); capPut(types, mid, Number(s.type) || 0); }
+  if (s.vs && s.vs[0]) capPut(trials, mid, s.vs[0]);
   const sw = s.action && typeof s.action.switch === 'number' ? s.action.switch : null;
-  vip[mid] = !!((s.pay && s.pay.pay_play === 1) || (sw !== null && (sw & 2) === 0));
+  capPut(vip, mid, !!((s.pay && s.pay.pay_play === 1) || (sw !== null && (sw & 2) === 0)));
   const singers = s.singer || [];
   const al = s.album || {};
   const alMid = al.mid || s.albummid || '';
@@ -865,7 +871,7 @@ nk.register({
       const b = await searchRaw(q, 2, page);
       return ((b.album && b.album.list) || b.item_album || []).map(a => {
         const mid = a.albumMID || a.albummid || a.mid;
-        if (a.albumID) alIds[mid] = a.albumID;
+        if (a.albumID) capPut(alIds, mid, a.albumID);
         return { id: 'al' + mid, name: a.albumName || a.name, cover: https(a.albumPic) || albumPic(mid), count: a.song_count, year: (a.publicTime || '').slice(0, 4), artist: a.singerName || (a.singer_list || []).map(x => x.name).join(' / ') };
       });
     }
@@ -967,7 +973,7 @@ nk.register({
       if (liked) Object.assign(p, { enc_host_uin: '', uin: c ? c.id : 0 });
       const d = await call('music.srfDissInfo.DissInfo', 'CgiGetDiss', p);
       const l = (d.songlist || []).map(song);
-      totals[id] = Number(d.total_song_num) || 0;
+      capPut(totals, id, Number(d.total_song_num) || 0);
       out.push(...l);
       if (!l.length || out.length >= (d.total_song_num || out.length)) break;
       begin += l.length;
@@ -980,7 +986,7 @@ nk.register({
     const songs = await call('music.musichallAlbum.AlbumSongList', 'GetAlbumSongList', { albumMid: mid, begin: 0, num: 200, order: 2 });
     const tracks = (songs.songList || []).map(song);
     const b = (info && info.basicInfo) || {};
-    if (b.albumID) alIds[mid] = b.albumID;
+    if (b.albumID) capPut(alIds, mid, b.albumID);
     const singers = (info && info.singer && info.singer.singerList) || [];
     return { album: { id, name: b.albumName || (tracks[0] && tracks[0].album) || '', cover: albumPic(mid), count: songs.totalNum || tracks.length, year: (b.publishDate || '').slice(0, 4), artist: singers.map(x => x.name).join(' / ') }, tracks };
   },
@@ -996,7 +1002,7 @@ nk.register({
     const mid = id.replace(/^ar/, '');
     const d = await call('music.musichallAlbum.AlbumListServer', 'GetAlbumList', { singerMid: mid, begin: offset || 0, num: limit || 30, order: 0 });
     const list = (d.albumList || []).map(a => {
-      if (a.albumID && a.albumMid) alIds[a.albumMid] = a.albumID;
+      if (a.albumID && a.albumMid) capPut(alIds, a.albumMid, a.albumID);
       return { id: 'al' + a.albumMid, name: a.albumName || '', cover: albumPic(a.albumMid), count: a.totalNum || 0, year: (a.publishDate || '').slice(0, 4), artist: a.singerName || '' };
     });
     return { items: list, more: (offset || 0) + list.length < (d.total || 0) };
@@ -1060,7 +1066,7 @@ nk.register({
     const a = typeof area === 'number' ? (area > 0 ? area : 1) : (map[String(area || 'ALL').toUpperCase()] || 1);
     const d = await call('newalbum.NewAlbumServer', 'get_new_album_info', { area: a, sin: offset || 0, num: 30 });
     return uniq((d.albums || []).map(x => {
-      if (x.id && x.mid) alIds[x.mid] = x.id;
+      if (x.id && x.mid) capPut(alIds, x.mid, x.id);
       return { id: 'al' + x.mid, name: x.name || '', cover: albumPic(x.mid), artist: (x.singers || []).map(s => s.name).join(' / '), year: (x.release_time || '').slice(0, 4), count: 0 };
     }));
   },
@@ -1191,11 +1197,11 @@ nk.register({
     const param = Object.assign(base, hot ? { HotType: 1, WithAirborne: 1 } : { FromCommentId: '', WithAirborne: 1 });
     const d = await call('music.globalComment.CommentRead', hot ? 'GetHotCommentList' : 'GetNewCommentList', param);
     const cl = d.CommentList || {}, tail = (cl.Comments || []).slice(-1)[0];
-    if (tail && tail.SeqNo) cmSeq[at + page] = String(tail.SeqNo);
+    if (tail && tail.SeqNo) capPut(cmSeq, at + page, String(tail.SeqNo));
     const items = uniq((cl.Comments || []).map((c, idx) => {
       const rawId = String(c.CmId || c.CommentId || (page + '_' + idx + '_' + (c.PubTime || 0)));
       const numId = hash33(rawId, 5381) || (idx + 1);
-      cmIds[numId] = rawId;
+      capPut(cmIds, numId, rawId);
       return {
         id: numId,
         user: c.Nick || 'QQ音乐用户',
@@ -1225,7 +1231,7 @@ nk.register({
     const items = uniq(list.map((c, idx) => {
       const rawId = String(c.CmId || c.CommentId || ('sub_' + page + '_' + idx + '_' + (c.PubTime || 0)));
       const numId = hash33(rawId, 5381) || (idx + 1);
-      cmIds[numId] = rawId;
+      capPut(cmIds, numId, rawId);
       return {
         id: numId,
         user: c.Nick || 'QQ音乐用户',
@@ -1472,7 +1478,7 @@ nk.register({
       const l = (j.data || {}).albumlist || [];
       l.forEach((a) => {
         const mid = str(a, 'albummid', 'albumMid', 'mid'), aid = a.albumid || a.albumId; if (!mid) return;
-        if (aid) alIds[mid] = aid;
+        if (aid) capPut(alIds, mid, aid);
         out.push({ id: 'al' + mid, name: str(a, 'albumname', 'albumName', 'name'), cover: albumPic(mid), artist: str(a, 'singername', 'singerName') || (a.singer || []).map((x) => x.name).join(' / '), year: typeof a.pubtime === 'number' && a.pubtime > 0 ? String(new Date(a.pubtime * 1000).getFullYear()) : str(a, 'pubtime', 'pubTime').slice(0, 4), count: Number(a.songnum || a.songNum) || 0 });
       });
       sin += l.length;
@@ -1571,7 +1577,7 @@ nk.register({
     const mid = id.replace(/^al/, '');
     if (!alIds[mid]) {
       const info = await call('music.musichallAlbum.AlbumInfoServer', 'GetAlbumDetail', { albumMid: mid });
-      if (info && info.basicInfo && info.basicInfo.albumID) alIds[mid] = info.basicInfo.albumID;
+      if (info && info.basicInfo && info.basicInfo.albumID) capPut(alIds, mid, info.basicInfo.albumID);
     }
     if (!alIds[mid]) throw new Error('未找到该专辑 ID');
     const d = okRet(await call('music.musicasset.AlbumFavWrite', on ? 'FavAlbum' : 'CancelFavAlbum', { uin: String(cred().id), v_albumId: [Number(alIds[mid])] }), 'QQ 音乐专辑收藏失败');

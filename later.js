@@ -3,7 +3,7 @@
 // @name:en Listen Later
 // @name:ja あとで聴く
 // @type feature
-// @version 1.1.0
+// @version 1.2.0
 // @api 4
 // @minHost 0.7.1
 // @permissions storage, player.control
@@ -21,17 +21,25 @@ if (!nk.host.has || !nk.host.has('actions.track')) throw new Error('需要更新
 
 /* 清单里存的是宿主给的曲目（宿主 id），播放时原样交回 nk.player.playTracks */
 const MAX = 500;
+const PAGE = 50;
 const load = () => nk.store.get('list') || [];
 const save = (l) => nk.store.set('list', l.slice(0, MAX));
 const opt = () => Object.assign({ autoRemove: false }, nk.store.get('opt') || {});
 let editing = false;
-let last = null; // 上一首正在放的歌（用于「听完自动移出」）
+let editLimit = PAGE;
+let last = null; // 上一首正在放的歌 { id, dur, listenedMs, playing, since }（用于「听完自动移出」）
 
 function add(t) {
   if (!t || !t.id) return { toast: '这首歌不能加入' };
   const l = load();
   if (l.some(x => x.id === t.id)) return { toast: '「' + t.title + '」已经在清单里了' };
-  l.unshift({ id: t.id, title: t.title, artist: t.artist, album: t.album, duration: t.duration, cover: t.cover });
+  const item = { id: t.id, title: t.title, artist: t.artist, album: t.album, duration: t.duration, cover: t.cover };
+  if (Array.isArray(t.artists) && t.artists.length) item.artists = t.artists;
+  if (t.albumId) item.albumId = t.albumId;
+  if (t.src) item.src = t.src;
+  if (t.vip) item.vip = true;
+  if (t.source) item.source = t.source;
+  l.unshift(item);
   save(l);
   return { toast: '已加入「稍后再听」（共 ' + l.length + ' 首）' };
 }
@@ -62,9 +70,13 @@ nk.registerFeature({
         { type: 'button', text: editing ? '完成' : '整理', action: 'edit' },
       ] });
       if (editing) {
-        kids.push({ type: 'column', gap: 0, children: l.map((t, i) => ({
+        const shown = l.slice(0, editLimit);
+        kids.push({ type: 'column', gap: 0, children: shown.map(t => ({
           type: 'item', title: t.title, sub: t.artist, cover: t.cover, trailing: '移出', action: 'remove', payload: { id: t.id },
         })) });
+        if (l.length > editLimit) {
+          kids.push({ type: 'button', text: '显示更多（剩余 ' + (l.length - editLimit) + ' 首）', action: 'more' });
+        }
         kids.push({ type: 'button', text: '清空清单', action: 'clear' });
       } else {
         kids.push({ type: 'tracks', tracks: l });
@@ -84,9 +96,10 @@ nk.registerFeature({
       nk.player.playTracks(l, 0, a === 'shuffle');
       return { toast: a === 'shuffle' ? '随机播放「稍后再听」' : '开始播放「稍后再听」', refresh: false };
     }
-    if (a === 'edit') { editing = !editing; return {}; }
+    if (a === 'edit') { editing = !editing; editLimit = PAGE; return {}; }
+    if (a === 'more') { editLimit += PAGE; return {}; }
     if (a === 'remove') { save(l.filter(t => t.id !== p.id)); return {}; }
-    if (a === 'clear') { save([]); editing = false; return { toast: '已清空' }; }
+    if (a === 'clear') { save([]); editing = false; editLimit = PAGE; return { toast: '已清空' }; }
     if (a === 'autoRemove') {
       const v = !!p.value;
       nk.store.set('opt', Object.assign(opt(), { autoRemove: v }));
@@ -96,11 +109,26 @@ nk.registerFeature({
     return {};
   },
 
+  onPlayState(playing) {
+    if (!last) return;
+    const now = Date.now();
+    if (last.playing && last.since) last.listenedMs += Math.max(0, now - last.since);
+    last.playing = !!playing;
+    last.since = last.playing ? now : 0;
+  },
+
   onTrackChange(t) {
     const prev = last;
-    last = t && t.id;
-    if (!prev || prev === last || !opt().autoRemove) return;
+    const now = Date.now();
+    const st = (nk.player && typeof nk.player.state === 'function') ? nk.player.state() : null;
+    const playing = st ? !!st.playing : true;
+    last = t && t.id ? { id: t.id, dur: Number(t.duration) || 0, listenedMs: 0, playing, since: playing ? now : 0 } : null;
+    if (!prev || prev.id === (last && last.id) || !opt().autoRemove) return;
+    if (prev.playing && prev.since) prev.listenedMs += Math.max(0, now - prev.since);
+    // 至少播放过 30 秒或达到曲长的一半（短曲目至少 3 秒），防止手动快速切歌误删
+    const needMs = prev.dur > 0 ? Math.min(30000, Math.max(3000, Math.floor(prev.dur * 0.5))) : 30000;
+    if (prev.listenedMs < needMs) return;
     const l = load();
-    if (l.some(x => x.id === prev)) { save(l.filter(x => x.id !== prev)); nk.ui.refresh(); }
+    if (l.some(x => x.id === prev.id)) { save(l.filter(x => x.id !== prev.id)); nk.ui.refresh(); }
   },
 });
