@@ -3,7 +3,7 @@
 // @name:en Kugou Music (Concept)
 // @name:ja 酷狗音楽（コンセプト版）
 // @type source
-// @version 2.8.0
+// @version 2.9.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -1114,6 +1114,37 @@ nk.register({
     return { items, next: items.length >= 20 && page * 20 < total ? page + 1 : -1 };
   },
 
+  async commentLike(id, cid, on) {
+    const c = cred();
+    if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
+    const [, audioId] = String(id || '').split(':');
+    await req(on ? '/mcomment/v1/add_like' : '/mcomment/v1/del_like', {
+      code: CMT_CODE,
+      tid: Number(cid),
+      mixsongid: Number(audioId) || 0,
+      userid: Number(c.userid),
+      token: c.token,
+    }, { method: 'POST', raw: true });
+  },
+
+  async commentPost(id, content, replyTo) {
+    const c = cred();
+    if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
+    const [, audioId] = String(id || '').split(':');
+    if (!audioId || audioId === '0') throw new Error('未找到歌曲评论标识');
+    const text = String(content || '').trim();
+    if (!text) throw new Error('评论内容不能为空');
+    const params = {
+      code: CMT_CODE,
+      mixsongid: Number(audioId),
+      content: text,
+      userid: Number(c.userid),
+      token: c.token,
+    };
+    if (replyTo) params.tid = Number(replyTo);
+    await req(replyTo ? '/mcomment/v1/add_reply' : '/mcomment/v1/add_comment', params, { method: 'POST', raw: true });
+  },
+
   // ---------- 账号、用户主页与概念版每日领 VIP ----------
   async account() {
     const c = cred();
@@ -1292,6 +1323,46 @@ nk.register({
       body: { userid: c.userid, token: c.token, listid, total_ver: 0 },
     });
     delete plListIdMap[id];
+  },
+
+  async updatePlaylist(id, info) {
+    const c = cred();
+    if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
+    if (!plListIdMap[id]) await this.myPlaylists();
+    const listid = plListIdMap[id];
+    if (!listid) throw new Error('未找到目标歌单 listid');
+    const t = Math.floor(Date.now() / 1000);
+    const body = { userid: c.userid, token: c.token, listid, total_ver: 0 };
+    if (info && info.name != null) body.name = String(info.name).trim();
+    if (info && info.desc != null) body.intro = String(info.desc);
+    await req('/cloudlist.service/v4/update_list', { last_time: t, last_area: 'gztx', userid: c.userid, token: c.token }, { body });
+  },
+
+  async playlistSubscribed(id) {
+    const c = cred();
+    if (!c || !c.token) return false;
+    const pls = await this.myPlaylists().catch(() => []);
+    return pls.some((p) => p.id === String(id) && !p.mine);
+  },
+
+  async subscribePlaylist(id, sub) {
+    const c = cred();
+    if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
+    if (!sub) {
+      await this.deletePlaylist(id);
+      return;
+    }
+    const info = await this.playlistInfo(id).catch(() => ({ name: '收藏歌单' }));
+    const t = Math.floor(Date.now() / 1000);
+    const j = await req('/cloudlist.service/v5/add_list', { last_time: t, last_area: 'gztx', userid: c.userid, token: c.token }, {
+      body: {
+        userid: c.userid, token: c.token, total_ver: 0,
+        name: info.name || '收藏歌单', type: 1, source: 1, is_pri: 0,
+        list_create_userid: 0, list_create_listid: 0, list_create_gid: String(id), from_shupinmv: 0,
+      },
+    });
+    const d = (j && j.data && j.data.info) || (j && j.data) || {};
+    if (d.listid) plListIdMap[String(id)] = Number(d.listid);
   },
 
   async createPlaylist(name, priv) {

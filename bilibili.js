@@ -3,9 +3,10 @@
 // @name:en Bilibili
 // @name:ja ビリビリ
 // @type source
-// @version 1.9.0
+// @version 1.10.0
 // @minHost 0.7.1
 // @permissions network, storage
+// @playbackSession vip
 // @author NEKOPLAY
 // @desc 把 B 站视频当歌听：搜索、高音质音频、收藏夹同步
 // @desc:en Listen to Bilibili videos as music: search, high-quality audio, favorites sync
@@ -140,7 +141,7 @@ function qs(params) {
     .join('&');
 }
 
-async function biliGet(url, params, useWbi) {
+async function biliGet(url, params, useWbi, cookieOverride) {
   let fullUrl = url;
   if (params) {
     if (useWbi) {
@@ -151,7 +152,7 @@ async function biliGet(url, params, useWbi) {
       if (q) fullUrl += (url.includes('?') ? '&' : '?') + q;
     }
   }
-  const cookie = await buildCookie();
+  const cookie = cookieOverride !== undefined ? cookieOverride : await buildCookie();
   const headers = { 'User-Agent': UA, Referer: REFERER, Origin: 'https://www.bilibili.com' };
   if (cookie) headers.Cookie = cookie;
   const r = await nk.http({ url: fullUrl, headers });
@@ -159,6 +160,48 @@ async function biliGet(url, params, useWbi) {
   let j;
   try { j = r.json(); } catch (e) { throw new Error('哔哩哔哩返回的不是 JSON'); }
   return j;
+}
+
+async function resolveAudioStream(id, quality, cookieOverride) {
+  let { bvid, cid } = splitId(id);
+  if (!cid) {
+    const pl = await biliGet('https://api.bilibili.com/x/player/pagelist', { bvid }, false, cookieOverride);
+    if (!pl || pl.code !== 0 || !pl.data || !pl.data.length) {
+      return { error: (pl && pl.message) || '未找到该视频的分P信息' };
+    }
+    cid = pl.data[0].cid;
+  }
+  const j = await biliGet('https://api.bilibili.com/x/player/wbi/playurl', {
+    bvid, cid, fnval: 4048, fnver: 0, fourk: 1,
+  }, true, cookieOverride);
+  if (!j || j.code !== 0 || !j.data) {
+    return { error: (j && j.message) || '获取哔哩哔哩音频流失败' };
+  }
+  const dash = j.data.dash;
+  if (dash) {
+    if (quality >= 3 && dash.flac && dash.flac.audio && (dash.flac.audio.baseUrl || dash.flac.audio.base_url)) {
+      const f = dash.flac.audio;
+      return {
+        url: f.baseUrl || f.base_url, ext: 'flac',
+        kbps: Math.round((f.bandwidth || 1000000) / 1000), level: 'Hi-Res',
+      };
+    }
+    const audios = (dash.audio || []).slice().sort((a, b) => (b.id || 0) - (a.id || 0));
+    if (audios.length) {
+      const targetId = quality <= 0 ? 30216 : (quality === 1 ? 30232 : 30280);
+      const chosen = audios.find(a => a.id <= targetId) || audios[0];
+      const url = chosen.baseUrl || chosen.base_url || (chosen.backupUrl && chosen.backupUrl[0]) || (chosen.backup_url && chosen.backup_url[0]);
+      if (url) {
+        const kbps = Math.round((chosen.bandwidth || 192000) / 1000);
+        const level = chosen.id >= 30280 ? '极高' : (chosen.id >= 30232 ? '较高' : '标准');
+        return { url, ext: 'm4a', kbps, level, hadFlac: !!(dash.flac && dash.flac.audio) };
+      }
+    }
+  }
+  if (j.data.durl && j.data.durl.length && j.data.durl[0].url) {
+    return { url: j.data.durl[0].url, ext: 'mp4', kbps: 192, level: '标准' };
+  }
+  return { error: '该视频没有可用的音频流' };
 }
 
 function getCsrf() {
@@ -358,53 +401,38 @@ nk.register({
   },
 
   async stream(id, quality) {
-    let { bvid, cid } = splitId(id);
-    if (!cid) {
-      const pl = await biliGet('https://api.bilibili.com/x/player/pagelist', { bvid }, false);
-      if (!pl || pl.code !== 0 || !pl.data || !pl.data.length) {
-        return { error: (pl && pl.message) || '未找到该视频的分P信息' };
+    const r = await resolveAudioStream(id, quality);
+    if (r.error) return r;
+    const out = { url: r.url, ext: r.ext, kbps: r.kbps, level: r.level };
+    if (quality >= 3 && r.ext !== 'flac') out.restriction = 'quality';
+    return out;
+  },
+
+  /** 独立大会员播放会话：隔离环境使用单独登录的 Cookie 尝试获取更高音质（如 Hi-Res FLAC） */
+  async resolvePlayback(id, quality, primary, ctx) {
+    const ck = ctx && ctx.credential && ctx.credential.cookie;
+    if (!ck) return { status: 'relogin' };
+    try {
+      const r = await resolveAudioStream(id, quality, ck);
+      if (r && r.url && (r.ext === 'flac' || (primary && primary.error))) {
+        return { status: 'ok', badge: '大会员账号', url: r.url, ext: r.ext, kbps: r.kbps, level: r.level };
       }
-      cid = pl.data[0].cid;
+      const nav = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false, ck).catch(() => null);
+      if (nav && (nav.code === -101 || (nav.code === 0 && nav.data && !nav.data.isLogin))) return { status: 'relogin' };
+      return null;
+    } catch (e) {
+      return { status: 'temporaryError' };
     }
-    const j = await biliGet('https://api.bilibili.com/x/player/wbi/playurl', {
-      bvid,
-      cid,
-      fnval: 4048,
-      fnver: 0,
-      fourk: 1,
-    }, true);
-    if (!j || j.code !== 0 || !j.data) {
-      return { error: (j && j.message) || '获取哔哩哔哩音频流失败' };
+  },
+
+  async sessionProfile(ctx) {
+    const ck = ctx && ctx.credential && ctx.credential.cookie;
+    if (!ck) return { status: 'relogin' };
+    const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false, ck);
+    if (j && j.code === 0 && j.data && j.data.isLogin) {
+      return { name: cleanText(j.data.uname), avatar: pic(j.data.face) };
     }
-    const dash = j.data.dash;
-    if (dash) {
-      // 优先 Hi-Res FLAC（quality >= 3）
-      if (quality >= 3 && dash.flac && dash.flac.audio && (dash.flac.audio.baseUrl || dash.flac.audio.base_url)) {
-        const f = dash.flac.audio;
-        return {
-          url: f.baseUrl || f.base_url,
-          ext: 'flac',
-          kbps: Math.round((f.bandwidth || 1000000) / 1000),
-          level: 'Hi-Res',
-        };
-      }
-      const audios = (dash.audio || []).slice().sort((a, b) => (b.id || 0) - (a.id || 0));
-      if (audios.length) {
-        // B 站音质档位：30280(192k) / 30232(132k) / 30216(64k)
-        const targetId = quality <= 0 ? 30216 : (quality === 1 ? 30232 : 30280);
-        const chosen = audios.find(a => a.id <= targetId) || audios[0];
-        const url = chosen.baseUrl || chosen.base_url || (chosen.backupUrl && chosen.backupUrl[0]) || (chosen.backup_url && chosen.backup_url[0]);
-        if (url) {
-          const kbps = Math.round((chosen.bandwidth || 192000) / 1000);
-          const level = chosen.id >= 30280 ? '极高' : (chosen.id >= 30232 ? '较高' : '标准');
-          return { url, ext: 'm4a', kbps, level };
-        }
-      }
-    }
-    if (j.data.durl && j.data.durl.length && j.data.durl[0].url) {
-      return { url: j.data.durl[0].url, ext: 'mp4', kbps: 192, level: '标准' };
-    }
-    return { error: '该视频没有可用的音频流' };
+    return { status: 'relogin' };
   },
 
   /** 获取 B 站视频直链（MP4 音视频合流，供宿主「看视频」/ MV 播放器直接播放） */
@@ -1071,6 +1099,34 @@ nk.register({
     }));
   },
 
+  async userFollows(id, offset, limit) {
+    const ps = Math.min(Math.max(Number(limit) || 30, 1), 50);
+    const pn = Math.floor((Number(offset) || 0) / ps) + 1;
+    const mid = String(id || nk.store.get('uid') || '').trim();
+    if (!mid) return { items: [], more: false };
+    const j = await biliGet('https://api.bilibili.com/x/relation/followings', { vmid: mid, pn, ps }, false);
+    if (!j || j.code !== 0 || !j.data) return { items: [], more: false };
+    const list = (j.data.list || []).map((u) => ({
+      uid: String(u.mid || ''), name: cleanText(u.uname || ''), avatar: pic(u.face), signature: cleanText(u.sign || ''),
+    })).filter((u) => u.uid);
+    const total = Number(j.data.total || 0);
+    return { items: list, more: list.length >= ps && pn * ps < total };
+  },
+
+  async userFans(id, offset, limit) {
+    const ps = Math.min(Math.max(Number(limit) || 30, 1), 50);
+    const pn = Math.floor((Number(offset) || 0) / ps) + 1;
+    const mid = String(id || nk.store.get('uid') || '').trim();
+    if (!mid) return { items: [], more: false };
+    const j = await biliGet('https://api.bilibili.com/x/relation/followers', { vmid: mid, pn, ps }, false);
+    if (!j || j.code !== 0 || !j.data) return { items: [], more: false };
+    const list = (j.data.list || []).map((u) => ({
+      uid: String(u.mid || ''), name: cleanText(u.uname || ''), avatar: pic(u.face), signature: cleanText(u.sign || ''),
+    })).filter((u) => u.uid);
+    const total = Number(j.data.total || 0);
+    return { items: list, more: list.length >= ps && pn * ps < total };
+  },
+
   async myPlaylists() {
     let uid = nk.store.get('uid');
     if (!uid) {
@@ -1123,7 +1179,8 @@ nk.register({
     return [{ id: 'qr', name: '哔哩哔哩 App 扫码' }];
   },
 
-  async loginQr() {
+  async loginQr(mode, ctx) {
+    const slot = !!(ctx && ctx.slot);
     const r = await nk.http({
       url: 'https://passport.bilibili.com/x/passport-login/web/qrcode/generate',
       headers: { 'User-Agent': UA, Referer: REFERER },
@@ -1133,12 +1190,13 @@ nk.register({
     return {
       text: j.data.url,
       key: j.data.qrcode_key,
-      hint: '打开哔哩哔哩 App 扫一扫登录，可同步收藏夹与解锁高音质',
+      hint: slot ? '用大会员账号的哔哩哔哩 App 扫码，只用于在线高音质取流，不影响主登录账号' : '打开哔哩哔哩 App 扫一扫登录，可同步收藏夹与解锁高音质',
       poll: 2500,
     };
   },
 
-  async loginCheck(key) {
+  async loginCheck(key, ctx) {
+    const slot = !!(ctx && ctx.slot);
     const r = await nk.http({
       url: 'https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=' + encodeURIComponent(key),
       headers: { 'User-Agent': UA, Referer: REFERER },
@@ -1150,22 +1208,28 @@ nk.register({
     if (code === 86038) return { state: 'expired', message: '二维码已过期，请刷新' };
     if (code === 0) {
       const ck = r.cookies();
-      if (ck.SESSDATA) {
-        setCred({ SESSDATA: ck.SESSDATA, bili_jct: ck.bili_jct || '', DedeUserID: ck.DedeUserID || '' });
-        if (ck.DedeUserID) nk.store.set('uid', ck.DedeUserID);
-        wbiCache = null;
-        return { state: 'done' };
+      let sess = ck.SESSDATA || '';
+      let jct = ck.bili_jct || '';
+      let uid = ck.DedeUserID || '';
+      if (!sess) {
+        const cbUrl = (j.data && j.data.url) || '';
+        const pick = (name) => {
+          const m = cbUrl.match(new RegExp('[?&]' + name + '=([^&]+)'));
+          return m ? decodeURIComponent(m[1]) : '';
+        };
+        sess = pick('SESSDATA');
+        jct = pick('bili_jct');
+        uid = pick('DedeUserID');
       }
-      // 兜底从回调 URL 参数里取 SESSDATA
-      const cbUrl = (j.data && j.data.url) || '';
-      const pick = (name) => {
-        const m = cbUrl.match(new RegExp('[?&]' + name + '=([^&]+)'));
-        return m ? decodeURIComponent(m[1]) : '';
-      };
-      const sess = pick('SESSDATA');
       if (!sess) throw new Error('登录成功但未拿到 SESSDATA');
-      setCred({ SESSDATA: sess, bili_jct: pick('bili_jct'), DedeUserID: pick('DedeUserID') });
-      if (pick('DedeUserID')) nk.store.set('uid', pick('DedeUserID'));
+      if (slot) {
+        const parts = ['SESSDATA=' + sess];
+        if (jct) parts.push('bili_jct=' + jct);
+        if (uid) parts.push('DedeUserID=' + uid);
+        return { state: 'done', credential: { cookie: parts.join('; ') } };
+      }
+      setCred({ SESSDATA: sess, bili_jct: jct, DedeUserID: uid });
+      if (uid) nk.store.set('uid', uid);
       wbiCache = null;
       return { state: 'done' };
     }
