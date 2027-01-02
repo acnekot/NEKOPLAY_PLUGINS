@@ -91,6 +91,22 @@ const SERVER = {
   'playlist/shared/quit': ok({ data: {} }),
   'podcast/playback/speed/get': ok({ data: { speed: 1.5 } }),
   'podcast/playback/speed/set': ok({ data: {} }),
+  'playlist/highquality/tags': ok({ tags: [{ name: '华语' }] }),
+  'playlist/highquality/list': ok({ playlists: [{ id: 9, name: '精品' }], more: false, lasttime: 123 }),
+  'mv/all': ok({ data: [{ id: 8, name: 'MV' }], hasMore: false }),
+  'mv/first/allarea': ok({ data: [{ id: 8, name: 'MV' }] }),
+  'mv/exclusive/rcmd': ok({ data: [{ id: 8, name: 'MV' }], more: false }),
+  'comment/recenthotcomment/get': ok({ data: { comments: [cmt] } }),
+  'resource/comments/musiciansaid/get': ok({ data: { comments: [cmt] } }),
+  'play-record/album/list': ok({ data: { list: [{ data: { id: 7, name: '专' } }] } }),
+  'play-record/playlist/list': ok({ data: { list: [{ data: { id: 9, name: '单' } }] } }),
+  'play-record/djradio/list': ok({ data: { list: [{ data: { id: 3, name: '台' } }] } }),
+  'djradio/v4/get': ok({ data: { id: 3, name: '台', programCount: 5, subed: true } }),
+  'dj/program/detail': ok({ program: { name: '期', mainSong: song } }),
+  'dj/voice/collect': ok({ data: {} }),
+  'listen/together/common/liked/song/report': ok({ data: { count: 2 } }),
+  'listen/together/relation/statistics/get/v2': ok({ data: { listenDuration: 3600, songCount: 15 } }),
+  'listen/together/emoticon/get': ok({ data: { emoticons: [{ id: 1, name: '比心' }] } }),
 };
 /** 读数据的功能，自动时都先走客户端接口 */
 const READS = {
@@ -99,6 +115,9 @@ const READS = {
   heartbeat: ['5', '9'], historySongs: ['2026-12-26'], simiSongs: ['5'], simiArtists: ['6'], songWiki: ['5'], simiPlaylists: ['5'], comments: ['5', true, 0, 0], commentFloor: ['5', 1, -1], account: [], profileInfo: [], vipInfo: [], myPlaylists: [], playlistInfo: ['9'],
   subAlbums: [], subArtists: [], playRecord: ['1001', true], cloud: [], recentPlays: [100], messageThreads: [0, 30], messages: ['2002', 0, 30], messageContacts: [], messageVideo: ['video:ABC'], artistMvs: ['6'], recMvs: [], topMvs: [], mvUrl: ['8'], hotRadios: [0], radioPrograms: ['3'],
   defaultSearchKeyword: [], songPrivileges: [['5']], searchLyric: ['词', 1], searchVoices: ['播客', 1], sharedPlaylistContributors: ['9'], podcastSpeed: [],
+  highqualityTags: [], highqualityPlaylists: ['华语', 20, 0], mvAll: ['全部', '全部', '上升最快', 0, 20], mvFirst: ['', 20], mvExclusive: [0, 20],
+  recentHotComments: ['5', 10], musicianComments: ['5', 10], recentAlbums: [20], recentPlaylists: [20], recentRadios: [20],
+  radioDetail: ['3'], programDetail: ['11'], togetherCommonLiked: ['r1'], togetherStats: ['r1'], togetherEmoticons: [],
 };
 /** 改数据的功能：[参数, 自动时第一次走哪条] */
 const WRITES = {
@@ -108,6 +127,7 @@ const WRITES = {
   followArtist: [['6', true], 'weapi', 'artist/sub'], followUser: [['1001', true], 'weapi', 'user/follow/1001'], subAlbum: [['7', true], 'weapi', 'album/sub'], commentLike: [['5', 1, true], 'weapi', 'v1/comment/like'], commentPost: [['5', '好'], 'weapi', 'resource/comments/add'],
   setDailyStyle: [['1', ['2']], 'weapi', 'homepage/daily/song/tag/save'], fmTrash: [['5'], 'weapi', 'radio/trash/add'], scrobble: [['5', 60], 'weapi', 'feedback/weblog'], scrobbleStart: [['5'], 'weapi', 'feedback/weblog'],
   sharedPlaylistInvite: [['9', ['2002']], 'eapi', 'playlist/shared/invite'], sharedPlaylistQuit: [['9'], 'eapi', 'playlist/shared/quit'], setPodcastSpeed: [[1.5], 'eapi', 'podcast/playback/speed/set'],
+  collectVoice: [['11', true], 'eapi', 'dj/voice/collect'],
 };
 
 const tests = {

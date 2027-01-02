@@ -3,7 +3,7 @@
 // @name:en QQ Music
 // @name:ja QQ 音楽
 // @type source
-// @version 1.14.0
+// @version 1.15.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -27,7 +27,7 @@
 // 接口说明见本体仓库 docs/plugin-api.md。协议笔记见本体仓库 docs/qq-protocol.md（只记事实，不含第三方代码）。
 // 登录后才有的功能是照公开资料里的接口事实写的，没有用真账号核对过：返回对不上时按「没有」处理或报错，不编数据。
 
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const GATE = 'https://u.y.qq.com/cgi-bin/musicu.fcg', GATE_SIGNED = 'https://u.y.qq.com/cgi-bin/musics.fcg';
 const CDN = 'https://isure.stream.qqmusic.qq.com/';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -1350,6 +1350,21 @@ nk.register({
     const host = await euinOf(u); if (!host) throw new Error('没有认出这个用户');
     const c = cursor || { from: 0, pos: '' }, r = await relations('GetFansList', host, c.from, limit, c.pos);
     return { items: r.items, more: r.more, cursor: r.more ? { from: c.from + r.got, pos: r.pos } : null };
+  },
+  async followUser(u, on) {
+    mustLogin();
+    const host = await euinOf(u); if (!host) throw new Error('没有认出这个用户');
+    await write('music.sociality.RelationWriteSvr', on ? 'Follow' : 'UnFollow', { euin: host, uin: String(u) });
+  },
+  async profileInfo() {
+    const c = mustLogin();
+    const cr = (await homepage(c.id)).creator || {};
+    return {
+      name: cr.nick || c.nick || String(c.id),
+      avatar: https(cr.headpic || c.avatar || '') || null,
+      signature: str(cr, 'signature', 'desc') || '',
+      bg: https(cr.backpic && cr.backpic.picurl ? cr.backpic.picurl : cr.backpic) || null,
+    };
   },
   /** 会员：HugeVip 是超级会员，只有 iVipFlag 是绿钻。没见过的写法不猜；到期时间拿不到就不写 */
   async vipInfo() {

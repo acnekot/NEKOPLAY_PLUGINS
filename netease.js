@@ -3,7 +3,7 @@
 // @name:en NetEase Cloud Music
 // @name:ja NetEase Cloud Music
 // @type source
-// @version 2.8.1
+// @version 2.9.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @playbackSession vip
@@ -780,7 +780,7 @@ nk.register({
       case 'playlist': return ((await searchRes(q, 1000, page)).playlists || []).map(plOf);
       case 'artist': return ((await searchRes(q, 100, page)).artists || []).map(o => artistOf(o));
       case 'user': return ((await searchRes(q, 1002, page)).userprofiles || []).map(userBrief);
-      case 'lyric': return fullSongs((await searchRes(q, 1006, page)).songs);
+      case 'lyric': return await this.searchLyric(q, page);
       default: return fullSongs((await searchRes(q, 1, page)).songs);
     }
   },
@@ -844,6 +844,82 @@ nk.register({
     const s = Math.max(0.5, Math.min(3, Number(speed) || 1));
     await api('podcast/playback/speed/set', { speed: s }, WRITE);
     return s;
+  },
+  /** 9.6.48 精品歌单分类与列表 */
+  async highqualityTags() {
+    const j = await api('playlist/highquality/tags', {}, 'tags');
+    return (j.tags || []).map((t) => t.name).filter(Boolean);
+  },
+  async highqualityPlaylists(cat, limit, before) {
+    const j = await api('playlist/highquality/list', { cat: cat || '全部', limit: limit || 30, lasttime: before || 0, total: true }, 'playlists');
+    return { items: (j.playlists || []).map(plOf), more: !!j.more, lasttime: Number(j.lasttime || 0) };
+  },
+  /** 9.6.48 MV 全量筛选 / 最新 / 网易出品 */
+  async mvAll(area, type, order, offset, limit) {
+    const j = await api('mv/all', { area: area || '全部', type: type || '全部', order: order || '上升最快', offset: offset || 0, limit: limit || 30, total: true }, 'data');
+    return { items: (j.data || []).map(mvOf), more: !!j.hasMore };
+  },
+  async mvFirst(area, limit) {
+    const j = await api('mv/first/allarea', { area: area || '', limit: limit || 30 }, 'data');
+    return (j.data || []).map(mvOf);
+  },
+  async mvExclusive(offset, limit) {
+    const j = await api('mv/exclusive/rcmd', { offset: offset || 0, limit: limit || 30 }, 'data');
+    return { items: (j.data || []).map(mvOf), more: !!j.more };
+  },
+  /** 9.6.48 近期热评与音乐人空降评论 */
+  async recentHotComments(id, limit) {
+    const j = await api('comment/recenthotcomment/get', { resourceId: String(id), resourceType: 4, limit: limit || 20 }, 'data');
+    return ((j.data && j.data.comments) || j.hotComments || []).map(commentOf);
+  },
+  async musicianComments(id, limit) {
+    const j = await api('resource/comments/musiciansaid/get', { resourceId: String(id), resourceType: 4, limit: limit || 20 }, 'data');
+    return ((j.data && j.data.comments) || []).map(commentOf);
+  },
+  /** 9.6.48 专辑 / 歌单 / 播客播放记录 */
+  async recentAlbums(limit) {
+    const j = await api('play-record/album/list', { limit: Math.min(Math.max(Number(limit) || 50, 1), 200) }, 'data');
+    return ((j.data && j.data.list) || []).map((x) => x.data || x).filter((a) => a && a.id).map(albumOf);
+  },
+  async recentPlaylists(limit) {
+    const j = await api('play-record/playlist/list', { limit: Math.min(Math.max(Number(limit) || 50, 1), 200) }, 'data');
+    return ((j.data && j.data.list) || []).map((x) => x.data || x).filter((p) => p && p.id).map(plOf);
+  },
+  async recentRadios(limit) {
+    const j = await api('play-record/djradio/list', { limit: Math.min(Math.max(Number(limit) || 50, 1), 200) }, 'data');
+    return ((j.data && j.data.list) || []).map((x) => x.data || x).filter((o) => o && o.id).map((o) => ({
+      id: String(o.id), name: o.name || '', cover: pic(o.picUrl), desc: o.rcmdtext || o.desc || '', count: o.programCount || 0,
+    }));
+  },
+  /** 9.6.48 播客详情 / 节目详情 / 收藏声音 */
+  async radioDetail(id) {
+    const j = await api('djradio/v4/get', { id: Number(id) }, 'data');
+    const o = j.data || j.djRadio || {};
+    return { id: String(o.id || id), name: o.name || '', cover: pic(o.picUrl), desc: o.desc || o.rcmdText || '', count: Number(o.programCount || 0), subed: !!o.subed };
+  },
+  async programDetail(id) {
+    const j = await api('dj/program/detail', { id: Number(id) }, 'program');
+    const o = j.program || j.data;
+    if (!o || !o.mainSong) return null;
+    const t = song(o.mainSong);
+    return Object.assign(t, { title: o.name || t.title, cover: pic(o.coverUrl) || t.cover, artist: (o.dj && o.dj.nickname) || t.artist, duration: o.duration || t.duration });
+  },
+  async collectVoice(id, on) {
+    return api('dj/voice/collect', { id: Number(id), t: on ? 1 : 2 }, WRITE);
+  },
+  /** 9.6.48 一起听扩展：共同喜欢 / 累计统计 / 互动表情 */
+  async togetherCommonLiked(roomId) {
+    const j = await api('listen/together/common/liked/song/report', { roomId: String(roomId || '') }, 'data');
+    return j.data || {};
+  },
+  async togetherStats(roomId) {
+    const j = await api('listen/together/relation/statistics/get/v2', { roomId: String(roomId || '') }, 'data');
+    const d = j.data || {};
+    return { duration: Number(d.listenDuration || d.duration || 0), count: Number(d.songCount || d.count || 0) };
+  },
+  async togetherEmoticons() {
+    const j = await api('listen/together/emoticon/get', {}, 'data');
+    return (j.data && (j.data.emoticons || j.data.list)) || [];
   },
   async details(ids) { return details(ids); },
   /** 只查一首：别的设备接着放时，用它确认这首还在 */
