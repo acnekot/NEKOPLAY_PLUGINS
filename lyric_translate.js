@@ -4,7 +4,7 @@
 // @name:ja 歌詞翻訳
 // @type feature
 // @feature lyric-translate
-// @version 1.1.0
+// @version 1.2.0
 // @minHost 0.7.1
 // @permissions network, storage, lan, lyric
 // @author NEKOPLAY
@@ -25,7 +25,7 @@ const DEFAULTS = {
   engine: 'mymemory',    // mymemory | google | claude | openai
   target: 'auto',        // auto（跟随界面语言）| zh-CN | zh-TW | en | ja | ko
   mode: 'missing',       // missing：原歌词没译文才翻 | always：用插件译文替换
-  claude: { apiKey: '', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' },
+  claude: { apiKey: '', model: 'claude-sonnet-4-5-20250929', baseUrl: 'https://api.anthropic.com' },
   openai: { preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat' },
 };
 
@@ -242,15 +242,10 @@ async function viaClaude(texts, tgt, track, c) {
   const k = c.claude;
   if (!k.apiKey) throw new Error('还没有填写 Claude API Key');
   const model = k.model || DEFAULTS.claude.model;
-  const modern = /^claude-(opus-5|sonnet-5-5|fable-5|haiku-5-5)/.test(model);
-  const withFallback = /^claude-(opus-5|sonnet-5-5|fable-5)/.test(model);
   const run = async (part) => {
     const p = prompt(part, tgt, track);
-    const body = { model, max_tokens: 16000, system: p.system, messages: [{ role: 'user', content: p.user }] };
-    if (modern) body.output_config = { effort: 'low' }; // 翻译是简单任务，低思考强度更快更省
-    if (withFallback) body.fallbacks = 'default';
-    const headers = { 'x-api-key': k.apiKey, 'anthropic-version': '2026-10-21' };
-    if (withFallback) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    const body = { model, max_tokens: 8192, system: p.system, messages: [{ role: 'user', content: p.user }] };
+    const headers = { 'x-api-key': k.apiKey, 'anthropic-version': '2023-06-01' };
     const r = await nk.http({ url: (k.baseUrl || DEFAULTS.claude.baseUrl).replace(/\/+$/, '') + '/v1/messages', method: 'POST', timeout: 110, headers, json: body });
     if (r.status !== 200) throw httpErr(r, 'Claude');
     const j = r.json();
@@ -336,9 +331,9 @@ function engineNodes(c) {
       { type: 'text', text: '模型：' + c.claude.model + '\nAPI Key：' + mask(c.claude.apiKey), size: 12, mono: true },
       { type: 'row', gap: 8, children: [
         btn('填写 API Key', 'set', { path: 'claude.apiKey' }, !c.claude.apiKey, { title: 'Claude API Key', hint: 'sk-ant-…（只保存在本机）' }),
-        btn('更换模型', 'set', { path: 'claude.model' }, false, { title: '模型 ID', hint: '如 claude-opus-5-5、claude-sonnet-5-5、claude-haiku-5-5' }),
+        btn('更换模型', 'set', { path: 'claude.model' }, false, { title: '模型 ID', hint: '如 claude-sonnet-4-5-20250929、claude-haiku-4-5-20251001' }),
       ] },
-    ], '在 Anthropic Console 创建 API Key。默认用 Claude Opus 5.5，可换成更便宜的 Sonnet / Haiku。')];
+    ], '在 Anthropic Console 创建 API Key。默认用 Claude Sonnet 4.5，可换成更便宜的 Haiku 或其他模型。')];
   }
   if (c.engine === 'openai') {
     const o = c.openai;

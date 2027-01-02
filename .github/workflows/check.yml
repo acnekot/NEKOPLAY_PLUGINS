@@ -27,6 +27,7 @@ jobs:
         run: |
           for f in *.js; do node --check "$f" || exit 1; done
           node smoke-test.mjs
+          node bilibili-test.mjs
           node listen-together-test.mjs
           node self-room-test.mjs
           node netease-test.mjs

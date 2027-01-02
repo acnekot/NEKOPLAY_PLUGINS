@@ -3,7 +3,7 @@
 // @name:en Kugou Music (Concept)
 // @name:ja 酷狗音楽（コンセプト版）
 // @type source
-// @version 2.7.0
+// @version 2.8.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -443,6 +443,13 @@ async function getSongAuth(hash, audioId, dfid) {
   return null;
 }
 
+function putCap(obj, k, v, max) {
+  if (Object.prototype.hasOwnProperty.call(obj, k)) delete obj[k];
+  obj[k] = v;
+  const keys = Object.keys(obj);
+  if (keys.length > (max || 2000)) delete obj[keys[0]];
+}
+
 const CMT_CODE = 'fc4be23b4e972707f36b8a828a93ba8a';
 const cmtSpecialMap = {};
 const tagIdMap = {};
@@ -451,7 +458,7 @@ const plFileIdMap = {};
 const trackMetaMap = {};
 
 function rememberTrackMeta(t) {
-  if (t && t.id) trackMetaMap[t.id] = { title: t.title || '', artist: t.artist || '' };
+  if (t && t.id) putCap(trackMetaMap, t.id, { title: t.title || '', artist: t.artist || '' }, 2000);
   return t;
 }
 
@@ -465,7 +472,7 @@ function parseKugouTime(s) {
 
 function mapKgComment(x) {
   const cid = Number(x.id || 0);
-  if (cid && x.special_id) cmtSpecialMap[cid] = String(x.special_id);
+  if (cid && x.special_id) putCap(cmtSpecialMap, cid, String(x.special_id), 2000);
   const lk = x.like || {};
   return {
     id: cid,
@@ -911,7 +918,7 @@ nk.register({
       if (!d) break;
       const l = (d.songs || []).map(x => {
         const s = rememberTrackMeta(listSong(x));
-        if (x.fileid) plFileIdMap[id + '|' + s.id] = Number(x.fileid);
+        if (x.fileid) putCap(plFileIdMap, id + '|' + s.id, Number(x.fileid), 2000);
         return s;
       });
       out.push(...l);
@@ -1228,6 +1235,65 @@ nk.register({
     }).sort((a, b) => (b.liked ? 1 : 0) - (a.liked ? 1 : 0));
   },
 
+  async details(ids) {
+    const list = (Array.isArray(ids) ? ids : []).map(x => String(x || '').trim()).filter(Boolean);
+    if (!list.length) return [];
+    const wanted = list.map(raw => {
+      const [hash, audioId] = raw.split(':');
+      return { raw, hash: (hash || '').toLowerCase(), audioId: Number(audioId) || 0 };
+    });
+    const audioIds = [...new Set(wanted.map(w => w.audioId).filter(a => a > 0))];
+    const byAudio = {};
+    for (let i = 0; i < audioIds.length; i += 50) {
+      const batch = audioIds.slice(i, i + 50);
+      const j = await req('/kmr/v2/audio', {}, {
+        router: 'openapi.kugou.com',
+        headers: { 'kg-tid': '238' },
+        body: { data: batch.map(id => ({ entity_id: id })), fields: 'base,album_info,audio_info,authors' },
+      }).catch(() => null);
+      ((j && j.data) || []).forEach(d => {
+        const aid = d && d.base && Number(d.base.album_audio_id);
+        if (aid) byAudio[aid] = rememberTrackMeta(listSong(d));
+      });
+    }
+    return wanted.map(w => byAudio[w.audioId]).filter(Boolean);
+  },
+
+  async track(id) {
+    return (await this.details([String(id)]))[0] || null;
+  },
+
+  async playlistInfo(id) {
+    const s = String(id || '');
+    const c = cred();
+    try {
+      const j = await req('/v3/get_list_info', {}, {
+        router: 'pubsongscdn.kugou.com',
+        body: { data: [{ global_collection_id: s }], userid: (c && c.userid) || 0, token: (c && c.token) || '' },
+      });
+      const d = Array.isArray(j && j.data) ? j.data[0] : (j && j.data);
+      if (d && (d.name || d.specialname)) {
+        return { name: d.name || d.specialname || '', cover: pic(d.pic || d.imgurl), desc: d.intro || '' };
+      }
+    } catch (e) {}
+    const mine = await this.myPlaylists().catch(() => []);
+    const hit = mine.find(p => p.id === s);
+    return hit ? { name: hit.name || '', cover: hit.cover || null, desc: '' } : { name: '', cover: null, desc: '' };
+  },
+
+  async deletePlaylist(id) {
+    const c = cred();
+    if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
+    if (!plListIdMap[id]) await this.myPlaylists();
+    const listid = plListIdMap[id];
+    if (!listid) throw new Error('未找到目标歌单 listid');
+    const t = Math.floor(Date.now() / 1000);
+    await req('/cloudlist.service/v4/delete_list', { last_time: t, last_area: 'gztx', userid: c.userid, token: c.token }, {
+      body: { userid: c.userid, token: c.token, listid, total_ver: 0 },
+    });
+    delete plListIdMap[id];
+  },
+
   async createPlaylist(name, priv) {
     const c = cred();
     if (!c || !c.token || !c.userid) throw new Error('请先登录酷狗概念版账号');
@@ -1392,6 +1458,50 @@ nk.register({
   },
 
   async logout() { userAuthCache = null; saveCred(null); },
+
+  exportCredentials() {
+    const c = cred();
+    return c && c.token && c.userid ? { format: 'kg-v1', cred: c } : null;
+  },
+
+  importCredentials(p) {
+    const c = p && p.format === 'kg-v1' && p.cred;
+    const userid = Number(c && c.userid) || 0;
+    if (!c || typeof c.token !== 'string' || !c.token || !userid) return { ok: false, message: '酷狗登录信息不完整' };
+    const next = {
+      appid: Number(c.appid) || APPID,
+      userid,
+      token: c.token,
+      nick: typeof c.nick === 'string' && c.nick ? c.nick : String(userid),
+      avatar: typeof c.avatar === 'string' ? c.avatar : null,
+      vip_type: Number(c.vip_type || 0),
+      vip_token: typeof c.vip_token === 'string' ? c.vip_token : '',
+    };
+    if (typeof c.dfid === 'string' && c.dfid) next.dfid = c.dfid;
+    userAuthCache = null;
+    saveCred(next);
+    return { ok: true };
+  },
+
+  async verifyCredentials() {
+    const c = cred();
+    if (!c || !c.token || !c.userid) return { ok: false, reason: 'expired' };
+    try {
+      const t = Math.floor(Date.now() / 1000);
+      const pk = rsaLiteEncrypt({ token: c.token, clienttime: t });
+      const j = await req('/v3/get_my_info', { plat: 1 }, {
+        router: 'usercenter.kugou.com',
+        body: { visit_time: t, usertype: 1, p: pk, userid: Number(c.userid) },
+        raw: true,
+      });
+      if (j && j.status === 1) return { ok: true };
+      const code = j && (j.error_code || j.errcode);
+      if ([20018, 20017, 51002].includes(code) || (j && j.status === 0)) return { ok: false, reason: 'expired' };
+      return { ok: false, reason: 'network' };
+    } catch (e) {
+      return { ok: false, reason: 'network' };
+    }
+  },
 
   async loginQr() {
     const j = await req('/v2/qrcode', {

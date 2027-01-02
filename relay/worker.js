@@ -25,7 +25,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname.replace(/\/+$/, ''), key = env.ROOM_KEY || '';
     if (path === '/v1/health') return json({ ok: true, v: VERSION, can: CAN, ready: key.length >= 12 });
-    if (path.startsWith('/r/')) return page('有人邀请你一起听歌', '打开 NEKOPLAY → 播放列表 → 一起听，把这个页面的完整链接粘贴进去就能进房。');
+    if (path.startsWith('/r/')) return page('有人邀请你一起听歌', '打开 NEKOPLAY → 曲库（电脑在侧栏）→ 一起听，把这个页面的完整链接粘贴进去就能进房。');
     if (path === '') return page('NEKOPLAY 一起听', '这里是一起听的中转服务。');
     if (!path.startsWith('/v1/rooms')) return no(404, 'path', '这里是 NEKOPLAY 一起听的中转服务');
     // 没设口令就谁都不能开，免得地址漏出去后被别人拿来用

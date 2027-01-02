@@ -3,7 +3,7 @@
 // @name:en Bilibili
 // @name:ja ビリビリ
 // @type source
-// @version 1.8.1
+// @version 1.9.0
 // @minHost 0.7.1
 // @permissions network, storage
 // @author NEKOPLAY
@@ -33,8 +33,17 @@ const MIXIN_KEY_ENC_TAB = [
 ];
 
 // ---------- Cookie & 设备指纹（buvid3 / buvid4） ----------
+let navCache = null;
+function clearNavCache() { navCache = null; }
 function getCred() { return nk.store.get('cred') || null; }
-function setCred(c) { nk.store.set('cred', c); }
+function setCred(c) { nk.store.set('cred', c); clearNavCache(); }
+
+async function fetchNav(force) {
+  if (!force && navCache && Date.now() - navCache.ts < 30000) return navCache.data;
+  const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+  if (j && (j.code === 0 || j.code === -101)) navCache = { ts: Date.now(), data: j };
+  return j;
+}
 
 let buvidMem = null;
 async function ensureBuvid() {
@@ -95,7 +104,7 @@ async function getWbiKeys() {
     wbiCache = saved;
     return wbiCache;
   }
-  const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+  const j = await fetchNav(false);
   const imgUrl = j && j.data && j.data.wbi_img && j.data.wbi_img.img_url || '';
   const subUrl = j && j.data && j.data.wbi_img && j.data.wbi_img.sub_url || '';
   const stem = (u) => {
@@ -174,7 +183,13 @@ async function biliPostForm(url, form) {
   return j;
 }
 
-// bvid -> aid 缓存与评论游标/楼层根映射
+// bvid -> aid 缓存与评论游标/楼层根映射（限制上限避免长时间运行内存增长）
+function putCap(obj, k, v, max) {
+  if (Object.prototype.hasOwnProperty.call(obj, k)) delete obj[k];
+  obj[k] = v;
+  const keys = Object.keys(obj);
+  if (keys.length > (max || 500)) delete obj[keys[0]];
+}
 const aidCache = {};
 const commentCursors = {};
 const commentRootMap = {};
@@ -188,7 +203,7 @@ async function resolveAid(id) {
   const j = await biliGet('https://api.bilibili.com/x/web-interface/view', { bvid }, false);
   const aid = j && j.code === 0 && j.data && j.data.aid;
   if (!aid) throw new Error((j && j.message) || '获取视频 aid 失败');
-  aidCache[bvid] = Number(aid);
+  putCap(aidCache, bvid, Number(aid), 500);
   return aidCache[bvid];
 }
 
@@ -196,7 +211,7 @@ function mapComment(r) {
   const m = r.member || {};
   const rpid = Number(r.rpid || 0);
   const root = Number(r.root || 0);
-  if (rpid) commentRootMap[rpid] = root || rpid;
+  if (rpid) putCap(commentRootMap, rpid, root || rpid, 500);
   const text = (r.content && r.content.message) || '';
   return {
     id: rpid,
@@ -248,7 +263,7 @@ function splitId(id) {
 
 function mapSearchVideo(v) {
   const bvid = v.bvid || ('av' + v.aid);
-  if (v.bvid && v.aid) aidCache[v.bvid] = Number(v.aid);
+  if (v.bvid && v.aid) putCap(aidCache, v.bvid, Number(v.aid), 500);
   const artist = cleanText(v.author || 'UP主');
   return {
     id: bvid,
@@ -264,7 +279,7 @@ function mapSearchVideo(v) {
 
 function mapArchiveVideo(v) {
   const bvid = v.bvid || ('av' + v.aid);
-  if (v.bvid && v.aid) aidCache[v.bvid] = Number(v.aid);
+  if (v.bvid && v.aid) putCap(aidCache, v.bvid, Number(v.aid), 500);
   const owner = v.owner || {};
   const artist = cleanText(owner.name || v.author || 'UP主');
   const mid = owner.mid || v.mid;
@@ -487,7 +502,7 @@ nk.register({
     const j = await biliGet('https://api.bilibili.com/x/web-interface/view', { bvid: cleanBvid }, false);
     if (!j || j.code !== 0 || !j.data) throw new Error((j && j.message) || '获取视频详情失败');
     const v = j.data;
-    if (v.bvid && v.aid) aidCache[v.bvid] = Number(v.aid);
+    if (v.bvid && v.aid) putCap(aidCache, v.bvid, Number(v.aid), 500);
     const owner = v.owner || {};
     const artist = cleanText(owner.name || 'UP主');
     const cover = pic(v.pic);
@@ -696,6 +711,106 @@ nk.register({
     }
   },
 
+  async details(ids) {
+    const list = (Array.isArray(ids) ? ids : []).map(x => String(x || '').trim()).filter(Boolean);
+    if (!list.length) return [];
+    const byBvid = {};
+    const uniqueBvids = [...new Set(list.map(id => splitId(id).bvid).filter(Boolean))].slice(0, 30);
+    for (let i = 0; i < uniqueBvids.length; i += 5) {
+      const batch = uniqueBvids.slice(i, i + 5);
+      const res = await Promise.all(batch.map(bvid => {
+        const key = /^av\d+$/i.test(bvid) ? { aid: bvid.slice(2) } : /^\d+$/.test(bvid) ? { aid: bvid } : { bvid };
+        return biliGet('https://api.bilibili.com/x/web-interface/view', key, false).catch(() => null);
+      }));
+      batch.forEach((bvid, idx) => {
+        const j = res[idx];
+        if (j && j.code === 0 && j.data) {
+          byBvid[bvid] = j.data;
+          if (j.data.bvid && j.data.aid) putCap(aidCache, j.data.bvid, Number(j.data.aid), 500);
+        }
+      });
+    }
+    const out = [];
+    list.forEach(rawId => {
+      const { bvid, cid } = splitId(rawId);
+      const v = byBvid[bvid];
+      if (!v) return;
+      const owner = v.owner || {};
+      const artist = cleanText(owner.name || 'UP主');
+      const pages = v.pages || [];
+      const page = cid ? pages.find(p => Number(p.cid) === cid) : pages[0];
+      const useCid = cid || (page && page.cid) || v.cid || 0;
+      const pIdx = page ? pages.indexOf(page) : -1;
+      const title = (cid && pages.length > 1 && page)
+        ? `P${pIdx + 1} ${cleanText(page.part || v.title)}`
+        : cleanText(v.title);
+      out.push({
+        id: cid ? `${v.bvid || bvid}:${cid}` : (useCid ? `${v.bvid || bvid}:${useCid}` : (v.bvid || bvid)),
+        title,
+        artist,
+        album: cleanText(v.tname || v.title || '哔哩哔哩'),
+        albumId: v.bvid || bvid,
+        duration: ((page && page.duration) || v.duration || 0) * 1000,
+        cover: pic(v.pic),
+        artists: owner.mid ? [{ id: String(owner.mid), name: artist }] : [],
+      });
+    });
+    return out;
+  },
+
+  async track(id) {
+    return (await this.details([String(id)]))[0] || null;
+  },
+
+  async playlistInfo(id) {
+    const s = String(id || '');
+    if (s === 'toview') return { name: '稍后再看', cover: null, desc: 'B 站稍后再看列表' };
+    if (!s.startsWith('fav:')) return { name: '', cover: null, desc: '' };
+    const mediaId = s.slice(4);
+    const j = await biliGet('https://api.bilibili.com/x/v3/fav/folder/info', { media_id: mediaId }, false);
+    if (!j || j.code !== 0 || !j.data) throw new Error((j && j.message) || '获取收藏夹信息失败');
+    return { name: cleanText(j.data.title || ''), cover: pic(j.data.cover), desc: cleanText(j.data.intro || '') };
+  },
+
+  async updatePlaylist(id, info) {
+    const csrf = getCsrf();
+    if (!csrf) throw new Error('请先登录 B 站账号后再编辑收藏夹');
+    const s = String(id || '');
+    if (!s.startsWith('fav:')) throw new Error('只有自建收藏夹支持编辑');
+    const mediaId = s.slice(4);
+    const x = info || {};
+    const cur = await biliGet('https://api.bilibili.com/x/v3/fav/folder/info', { media_id: mediaId }, false).catch(() => null);
+    const d = (cur && cur.code === 0 && cur.data) || {};
+    const title = x.name != null ? String(x.name).trim() : cleanText(d.title || '');
+    const intro = x.desc != null ? String(x.desc) : cleanText(d.intro || '');
+    const privacy = (Number(d.attr || 0) & 1) === 1 ? '1' : '0';
+    const j = await biliPostForm('https://api.bilibili.com/x/v3/fav/folder/edit', {
+      media_id: mediaId,
+      title: title || '默认收藏夹',
+      intro,
+      privacy,
+      csrf,
+    });
+    if (!j || j.code !== 0) throw new Error((j && j.message) || '修改收藏夹失败');
+  },
+
+  async playlistSubscribed(id) {
+    const s = String(id || '');
+    if (!getCred() || !s.startsWith('fav:')) return false;
+    const j = await biliGet('https://api.bilibili.com/x/v3/fav/folder/info', { media_id: s.slice(4) }, false).catch(() => null);
+    return !!(j && j.code === 0 && j.data && Number(j.data.fav_state) === 1);
+  },
+
+  async subscribePlaylist(id, on) {
+    const csrf = getCsrf();
+    if (!csrf) throw new Error('请先登录 B 站账号后再收藏');
+    const s = String(id || '');
+    if (!s.startsWith('fav:')) throw new Error('当前列表不支持收藏');
+    const url = on ? 'https://api.bilibili.com/x/v3/fav/folder/fav' : 'https://api.bilibili.com/x/v3/fav/folder/unfav';
+    const j = await biliPostForm(url, { media_id: s.slice(4), csrf });
+    if (!j || j.code !== 0) throw new Error((j && j.message) || (on ? '收藏夹收藏失败' : '取消收藏失败'));
+  },
+
   async toplists() {
     return [
       { id: 'rank:3', name: 'B 站音乐综合榜', desc: '音乐区实时热门排行' },
@@ -732,7 +847,7 @@ nk.register({
     if (s.startsWith('fav:')) {
       const mediaId = s.slice(4);
       const out = [];
-      for (let pn = 1; pn <= 10; pn++) {
+      for (let pn = 1; pn <= 25; pn++) {
         const j = await biliGet('https://api.bilibili.com/x/v3/fav/resource/list', {
           media_id: mediaId,
           pn,
@@ -748,6 +863,7 @@ nk.register({
           .filter(m => m && m.attr !== 9 && (m.bvid || m.bv_id))
           .forEach(m => {
             const bvid = m.bvid || m.bv_id;
+            if (bvid && m.id) putCap(aidCache, bvid, Number(m.id), 500);
             const up = m.upper || {};
             const artist = cleanText(up.name || 'UP主');
             out.push({
@@ -803,7 +919,7 @@ nk.register({
     const total = Number(cur.all_count || 0);
     const nextOffset = (cur.pagination_reply && cur.pagination_reply.next_offset) || '';
     const isEnd = !!cur.is_end || (!nextOffset && !(cur.next > 0));
-    commentCursors[key] = { nextOffset, nextNum: cur.next || 0, isEnd, total };
+    putCap(commentCursors, key, { nextOffset, nextNum: cur.next || 0, isEnd, total }, 500);
     const seen = {};
     const items = [];
     const pushRep = (r) => {
@@ -878,7 +994,7 @@ nk.register({
     const c = getCred();
     if (!c) return null;
     // 网络错误照常抛出：宿主会沿用上次的账号并重试；只有接口明确说没登录才返回 null
-    const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+    const j = await fetchNav(false);
     if (j && j.code === 0 && j.data && j.data.isLogin) {
       const uid = String(j.data.mid);
       nk.store.set('uid', uid);
@@ -891,7 +1007,7 @@ nk.register({
   // 自己的大会员：nav 接口的 vipStatus / vip_label / vipDueDate；不是大会员返回 null
   async vipInfo() {
     if (!getCred()) return null;
-    const j = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+    const j = await fetchNav(false);
     const d = j && j.code === 0 && j.data;
     if (!d || !d.isLogin || d.vipStatus !== 1) return null;
     const label = cleanText((d.vip_label && d.vip_label.text) || (d.vip && d.vip.label && d.vip.label.text) || '');
@@ -946,19 +1062,19 @@ nk.register({
     if (myUid && mid === myUid) return await this.myPlaylists();
     const created = await biliGet('https://api.bilibili.com/x/v3/fav/folder/created/list-all', { up_mid: mid }, false).catch(() => null);
     if (!created || created.code !== 0 || !created.data || !created.data.list) return [];
-    return created.data.list.map((f, idx) => ({
+    return created.data.list.map(f => ({
       id: 'fav:' + f.id,
       name: cleanText(f.title),
       count: f.media_count || 0,
-      liked: idx === 0,
-      mine: true,
+      liked: false,
+      mine: false,
     }));
   },
 
   async myPlaylists() {
     let uid = nk.store.get('uid');
     if (!uid) {
-      const acc = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+      const acc = await fetchNav(false);
       if (!acc || acc.code !== 0 || !acc.data || !acc.data.isLogin) return [];
       uid = String(acc.data.mid);
       nk.store.set('uid', uid);
@@ -1061,7 +1177,7 @@ nk.register({
     if (!/SESSDATA=/i.test(text)) throw new Error('Cookie 里没有找到 SESSDATA，请复制完整的 bilibili.com Cookie');
     setCred({ raw: text });
     wbiCache = null;
-    const acc = await biliGet('https://api.bilibili.com/x/web-interface/nav', null, false);
+    const acc = await fetchNav(true);
     if (!acc || acc.code !== 0 || !acc.data || !acc.data.isLogin) {
       setCred(null);
       throw new Error('Cookie 无效或已过期');
@@ -1073,5 +1189,37 @@ nk.register({
     setCred(null);
     nk.store.set('uid', null);
     wbiCache = null;
+  },
+
+  exportCredentials() {
+    const c = getCred();
+    if (!c) return null;
+    return { format: 'bili-v1', cred: c, uid: String(nk.store.get('uid') || '') };
+  },
+
+  importCredentials(p) {
+    const c = p && p.format === 'bili-v1' && p.cred;
+    if (!c || typeof c !== 'object') return { ok: false, message: '登录信息格式不正确' };
+    const hasSess = (typeof c.SESSDATA === 'string' && c.SESSDATA.trim()) || (typeof c.raw === 'string' && /SESSDATA=/i.test(c.raw));
+    if (!hasSess) return { ok: false, message: '缺少 SESSDATA 登录凭证' };
+    const next = {};
+    ['raw', 'SESSDATA', 'bili_jct', 'DedeUserID'].forEach(k => { if (typeof c[k] === 'string' && c[k]) next[k] = c[k]; });
+    setCred(next);
+    wbiCache = null;
+    const uid = String((p.uid || next.DedeUserID || '')).trim();
+    if (uid && /^\d+$/.test(uid)) nk.store.set('uid', uid);
+    return { ok: true };
+  },
+
+  async verifyCredentials() {
+    if (!getCred()) return { ok: false, reason: 'expired' };
+    try {
+      const j = await fetchNav(true);
+      if (j && j.code === 0 && j.data && j.data.isLogin) return { ok: true };
+      if (j && (j.code === -101 || j.code === 0)) return { ok: false, reason: 'expired' };
+      return { ok: false, reason: 'network' };
+    } catch (e) {
+      return { ok: false, reason: 'network' };
+    }
   },
 });
